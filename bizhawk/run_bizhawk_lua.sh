@@ -73,7 +73,7 @@ if [ -n "${OGGF_TRACE_OUTPUT_DIR:-}" ]; then
 	export OGGF_TRACE_OUTPUT_DIR
 fi
 case "$LUA_SCRIPT" in
-	"$SCRIPT_DIR/probes/"*.lua)
+	"$SCRIPT_DIR/probes/"*.lua|"$SCRIPT_DIR/scd_stage_diagnostic.lua")
 		: "${OGGF_OUT:?set OGGF_OUT to an explicit absolute external diagnostic file}"
 		;;
 esac

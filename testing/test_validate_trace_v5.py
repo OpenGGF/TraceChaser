@@ -530,6 +530,8 @@ class TraceFixtureInventoryTests(unittest.TestCase):
         compressed = inventory["files"][1]
         self.assertEqual("s1/physics.csv.gz", compressed["path"])
         self.assertEqual("physics", compressed["kind"])
+        self.assertEqual((self.root / "s1/physics.csv.gz").stat().st_size, compressed["stored_size"])
+        self.assertEqual(10, compressed["logical_size"])
         self.assertEqual(
             hashlib.sha256(b"x,y\\n1,2\\n").hexdigest(), compressed["logical_sha256"]
         )
@@ -550,6 +552,7 @@ class TraceFixtureInventoryTests(unittest.TestCase):
             [
                 "added aux_state.jsonl",
                 "changed metadata.json stored_sha256",
+                "changed metadata.json stored_size",
                 "removed physics.csv",
             ],
             raised.exception.differences,

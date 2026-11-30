@@ -34,10 +34,18 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("ScdAuxEventEngine maps the CD object spawner cursor", AuxMapsSpawnerCursor));
             tests.Add(new TestMain.TestCase("ScdVIntServiceObserver hooks VInterrupt through mmdVInt and the installed vector", ObserverResolvesVInterrupt));
             tests.Add(new TestMain.TestCase("ScdVIntServiceObserver rejects a vector or handler that is not the stage program's", ObserverRejectsForeignHandler));
-            tests.Add(new TestMain.TestCase("vint_service_timing marks only a frame with no observed entry, never from counters or lag", StreamFollowsObservedEntriesOnly));
-            tests.Add(new TestMain.TestCase("vint_service_timing is written empty when every VBlank was serviced", StreamIsEmptyWhenEveryRowServiced));
+            tests.Add(new TestMain.TestCase("Scd vint_service_timing marks only a frame with no observed entry, never from counters or lag", StreamFollowsObservedEntriesOnly));
+            tests.Add(new TestMain.TestCase("Scd vint_service_timing is written empty when every VBlank was serviced", StreamIsEmptyWhenEveryRowServiced));
+            tests.Add(new TestMain.TestCase("Scd timing payload is compressed even when empty", CompressesEmptyTiming));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects two V-INT entries in one frame", RejectsTwoEntriesInOneFrame));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects a V-INT vector change during recording", RejectsVectorChange));
+        }
+
+        private static void CompressesEmptyTiming()
+        {
+            var compressor = new TracePayloadCompressor();
+            AssertEx.Equal(true, compressor.ShouldCompress(ScdVIntServiceObserver.FileName, 0));
+            AssertEx.Equal(false, compressor.ShouldCompress(ScdVIntServiceObserver.FileName + ".gz", 0));
         }
 
         private static void RowReadsCdGlobals()
@@ -133,6 +141,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 AssertEx.Equal(true, json.Contains("\"stage_file\": \"R11A\""));
                 AssertEx.Equal(true, json.Contains("\"bk2_frame_offset\": 5,"));
                 AssertEx.Equal(true, json.Contains("\"trace_frame_count\": 3,"));
+                AssertEx.Equal(true, json.Contains("\"source_bk2\": \"route.bk2\""));
                 AssertEx.Equal(true, json.Contains("\"start_x\": \"0x0045\""));
                 AssertEx.Equal(9, host.CompletedFrame);
             });
@@ -322,7 +331,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
         private static ScdTraceInputs Inputs()
         {
-            return new ScdTraceInputs { CueSha256 = "c", DataTrackSha256 = "d", BiosSha1 = "b", MovieSha256 = "m" };
+            return new ScdTraceInputs { CueSha256 = "c", DataTrackSha256 = "d", BiosSha1 = "b", MovieName = "route.bk2", MovieSha256 = "m" };
         }
 
         private static void WithMovie(int rows, Action<Bk2Movie> body)

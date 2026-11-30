@@ -174,9 +174,8 @@ namespace OpenGGF.BizHawk.Headless
     /// <c>--scd-trace</c> command: boots the explicit USA disc and BIOS,
     /// replays one BK2 and publishes physics.csv, aux_state.jsonl,
     /// vint_service_timing.jsonl and metadata.json (last) into a new --output directory by staging and
-    /// rename. Payloads are left uncompressed: this is a scratch producer,
-    /// and publication into a consumer fixture tree is a separate approved
-    /// step.
+    /// rename. Payloads use verified deterministic gzip by default.
+    /// The destination is scratch storage outside both repositories.
     /// </summary>
     internal static class ScdTraceCommand
     {
@@ -197,18 +196,33 @@ namespace OpenGGF.BizHawk.Headless
         internal static int Run(string[] args, TextWriter stdout)
         {
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
-            for (int i = 1; i < args.Length; i += 2)
+            bool compress = true;
+            for (int i = 1; i < args.Length; i++)
             {
-                if (i + 1 >= args.Length || !args[i].StartsWith("--", StringComparison.Ordinal))
-                    throw new ArgumentException("Arguments must be --name value pairs after " + Flag + ".");
-                values.Add(args[i], args[i + 1]);
+                string option = args[i];
+                if (option == "--no-compress" && compress)
+                {
+                    compress = false;
+                    continue;
+                }
+                if (option != "--cue" && option != "--bios" && option != "--movie"
+                    && option != "--output" && option != "--recording-date")
+                    throw new ArgumentException("Unknown " + Flag + " option: " + option);
+                if (i + 1 >= args.Length)
+                    throw new ArgumentException(option + " requires a value.");
+                values.Add(option, args[++i]);
             }
             string cue = Absolute(values, "--cue");
             string bios = Absolute(values, "--bios");
             string moviePath = Absolute(values, "--movie");
             string output = Absolute(values, "--output");
-            if (values.Count != 4)
-                throw new ArgumentException("Only --cue, --bios, --movie and --output are accepted.");
+            string recordingDate;
+            if (!values.TryGetValue("--recording-date", out recordingDate))
+                recordingDate = DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            DateTime parsed;
+            if (!DateTime.TryParseExact(recordingDate, "yyyy-MM-dd", CultureInfo.InvariantCulture,
+                DateTimeStyles.None, out parsed))
+                throw new ArgumentException("--recording-date must be a UTC calendar date (yyyy-MM-dd).");
             if (Directory.Exists(output) || File.Exists(output) || LinuxPathEntry.IsSymbolicLink(output))
                 throw new IOException("--output must not already exist: " + output);
 
@@ -217,6 +231,7 @@ namespace OpenGGF.BizHawk.Headless
                 CueSha256 = Sha256File(cue),
                 DataTrackSha256 = Sha256File(DataTrackPath(cue)),
                 BiosSha1 = UsaBiosSha1,
+                MovieName = Path.GetFileName(moviePath),
                 MovieSha256 = Sha256File(moviePath)
             };
             if (inputs.CueSha256 != UsaCueSha256 || inputs.DataTrackSha256 != UsaDataTrackSha256)
@@ -225,26 +240,41 @@ namespace OpenGGF.BizHawk.Headless
             Bk2Movie movie = Bk2Reader.Read(moviePath);
 
             string parent = Path.GetDirectoryName(output);
-            string staging = Path.Combine(parent, "." + Path.GetFileName(output) + ".partial");
-            if (Directory.Exists(staging)) throw new IOException("Staging directory already exists: " + staging);
+            string staging = Path.Combine(parent, ".scd-trace-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(staging);
             ScdTraceCaptureResult result;
             var encoding = new UTF8Encoding(false);
-            using (GpgxHost host = GpgxHost.OpenMegaCd(cue, bios, UsaFirmwareId, UsaBiosSha1, movie.SyncSettings))
-            using (var physics = new StreamWriter(Path.Combine(staging, "physics.csv"), false, encoding))
-            using (var aux = new StreamWriter(Path.Combine(staging, "aux_state.jsonl"), false, encoding))
-            using (var vint = new StreamWriter(Path.Combine(staging, ScdVIntServiceObserver.FileName), false, encoding))
+            string[] payloadNames = { "physics.csv", "aux_state.jsonl", ScdVIntServiceObserver.FileName };
+            try
             {
                 var metadata = new StringWriter(CultureInfo.InvariantCulture);
-                result = ScdTraceCaptureRunner.Capture(movie, host, host, inputs,
-                    DateTime.UtcNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                    physics, aux, metadata, vint);
-                physics.Flush();
-                aux.Flush();
-                vint.Flush();
+                using (GpgxHost host = GpgxHost.OpenMegaCd(cue, bios, UsaFirmwareId, UsaBiosSha1, movie.SyncSettings))
+                using (var physics = new StreamWriter(Path.Combine(staging, payloadNames[0]), false, encoding))
+                using (var aux = new StreamWriter(Path.Combine(staging, payloadNames[1]), false, encoding))
+                using (var vint = new StreamWriter(Path.Combine(staging, payloadNames[2]), false, encoding))
+                {
+                    result = ScdTraceCaptureRunner.Capture(movie, host, host, inputs, recordingDate,
+                        physics, aux, metadata, vint);
+                }
+                if (result.TraceFrameCount == 0)
+                    throw new InvalidDataException("The Sonic CD stage capture produced no rows.");
+                if (compress)
+                {
+                    var compressor = new TracePayloadCompressor(0);
+                    foreach (string name in payloadNames)
+                    {
+                        string plain = Path.Combine(staging, name);
+                        compressor.CompressAndVerify(plain, plain + TracePayloadCompressor.GzipExtension);
+                        File.Delete(plain);
+                    }
+                }
                 File.WriteAllText(Path.Combine(staging, "metadata.json"), metadata.ToString(), encoding);
+                Directory.Move(staging, output);
             }
-            Directory.Move(staging, output);
+            finally
+            {
+                if (Directory.Exists(staging)) Directory.Delete(staging, true);
+            }
             stdout.WriteLine("SCD_TRACE bk2_frame_offset=" + result.Bk2FrameOffset
                 + " trace_frame_count=" + result.TraceFrameCount
                 + " stage_file=" + ScdTraceMetadataWriter.StageFile(result.Start.ZoneId,

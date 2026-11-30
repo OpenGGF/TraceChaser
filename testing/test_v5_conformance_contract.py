@@ -44,6 +44,7 @@ class V5ConformanceContractTests(unittest.TestCase):
                 "s3k-special-20-columns",
                 "aux-jsonl",
                 "hardware-kind",
+                "scd-vint-service",
                 "hardware-boundary",
                 "hardware-order",
                 "hardware-ordinal",
@@ -124,6 +125,7 @@ class V5ConformanceContractTests(unittest.TestCase):
             "reject-s1-special-width": ("s1-special-14-columns", "csv-width"),
             "reject-s2-special-width": ("s2-special-48-columns", "csv-width"),
             "reject-s3k-special-width": ("s3k-special-20-columns", "csv-width"),
+            "reject-scd-vint-outside": ("scd-vint-service", "timing-value"),
             "reject-schema": ("metadata-envelope", "metadata-value"),
         }
 
@@ -364,8 +366,11 @@ class V5ConformanceContractTests(unittest.TestCase):
             event = json.loads((root / "aux_state.jsonl").read_text())
             self.assertNotIn("frame", event)
         elif kind in {"timing-value", "timing-order", "timing-ordinal"}:
-            events = [json.loads(line) for line in
-                      (root / "hardware_timing.jsonl").read_text().splitlines()]
+            if fault["rule"] == "scd-vint-service":
+                payload = gzip.decompress((root / "vint_service_timing.jsonl.gz").read_bytes()).decode()
+            else:
+                payload = (root / "hardware_timing.jsonl").read_text()
+            events = [json.loads(line) for line in payload.splitlines()]
             if kind == "timing-value":
                 self.assertEqual(fault["value"], events[fault["event_index"]][fault["field"]])
             elif kind == "timing-order":
