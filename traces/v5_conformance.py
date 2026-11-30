@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from traces.validate_trace_v5 import Validation, reject_duplicate_keys
+from traces.validate_trace_v5 import VINT_SERVICE_FILE, Validation, reject_duplicate_keys
 
 
 MANIFEST_FORMAT = "tracechaser-v5-artifact-manifest-v1"
@@ -31,10 +31,11 @@ S2_SPECIAL_CONSUMER = "com.openggf.trace.SpecialStageTraceData.load"
 S3K_SPECIAL_CONSUMER = (
     "com.openggf.game.sonic3k.specialstage.S3kSpecialStageTraceData.load"
 )
+VINT_CONSUMER = "com.openggf.trace.timing.VIntServiceTimingStreamLoader.load"
 RUN_CONSUMER = "com.openggf.trace.TraceRunManifest.load+validate"
 CONSUMER_ENTRIES = frozenset({
     LEVEL_CONSUMER, S1_SPECIAL_CONSUMER, S2_SPECIAL_CONSUMER,
-    S3K_SPECIAL_CONSUMER, RUN_CONSUMER,
+    S3K_SPECIAL_CONSUMER, RUN_CONSUMER, VINT_CONSUMER,
 })
 FINGERPRINT_A = "sha256:" + "a" * 64
 FINGERPRINT_B = "sha256:" + "b" * 64
@@ -290,6 +291,7 @@ def _cases() -> list[Case]:
         }, _scd_semantics()),
         _accepted_run_case(),
     ]
+    cases.extend(_scd_vint_cases())
     cases.extend([
         _reject_metadata_case("reject-schema", "trace_schema", 4,
                               "metadata-envelope",
@@ -415,6 +417,32 @@ def _reject_removed_field_case(field: str) -> Case:
         f"reject-removed-{field.replace('_', '-')}", field, 1,
         "removed-v5-field", f"metadata.json: forbidden legacy key {field}",
         f"metadata.json: unsupported legacy field {field}")
+
+
+def _scd_vint_cases() -> list[Case]:
+    rule = "scd-vint-service"
+    files = {
+        "metadata.json": _metadata("scd", "scd_stage", frame_count=2),
+        "physics.csv": _csv(LEVEL_HEADER, LEVEL_ROW + "\n0001" + LEVEL_ROW[4:]),
+    }
+    name = VINT_SERVICE_FILE + ".gz"
+
+    def stream(row: int) -> bytes:
+        return _gzip(_timing_bytes({"event": "vint_not_serviced", "raw_frame": row}))
+
+    return [
+        Case("accept-scd-vint-service", (rule,), VINT_CONSUMER,
+             {**files, name: stream(1)}, {"observed": True, "unserviced_rows": [1]}),
+        Case("accept-scd-vint-empty", (rule,), VINT_CONSUMER,
+             {**files, name: _gzip(b"")}, {"observed": True, "unserviced_rows": []}),
+        Case("reject-scd-vint-outside", (rule,), VINT_CONSUMER,
+             {**files, name: stream(2)},
+             exact_diagnostic=f"{name}: line 1 raw_frame 2 is outside [0, 2)",
+             consumer_expectation=_consumer_reject(
+                 "java.io.IOException", f"{name}: line 1 raw_frame 2 is outside the trace's rows"),
+             fault={"rule": rule, "kind": "timing-value", "event_index": 0,
+                    "field": "raw_frame", "value": 2}),
+    ]
 
 
 def _reject_width_case(identifier: str, rule: str, game: str, profile: str,
@@ -800,6 +828,12 @@ def _normalize_case(root: Path, consumer_entry: str) -> dict[str, Any]:
             "dynamic_art_gap_transitions": manifest["dynamic_art_gap_transitions"],
             "member_order": [segment["dir"] for segment in manifest["segments"]],
         }
+
+    if consumer_entry == VINT_CONSUMER:
+        path = _optional_single(root, VINT_SERVICE_FILE)
+        return {"observed": path is not None, "unserviced_rows": [
+            event["raw_frame"] for event in (_read_jsonl(path) if path is not None else [])
+        ]}
 
     metadata = _read_json(root / "metadata.json")
     normalized_metadata = (

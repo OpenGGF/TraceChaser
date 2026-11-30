@@ -51,6 +51,32 @@ the address/environment contract encoded by the Python test. The audio
 contracts below `bizhawk/audio/` are also executable with Lua 5.4 and have no
 ROM or emulator dependency.
 
+## Sonic CD stage diagnostic
+
+Use the USA disc, the same US v1.10 BIOS configured in EmuHawk's firmware
+manager, and the same power-on BK2 used by the [native stage recorder](../bizhawk-headless/README.md#sonic-cd-stage-recorder).
+Run on a private display such as Xvfb on Linux.
+
+```bash
+export BIZHAWK_HOME=/absolute/BizHawk-2.11-linux-x64
+export OGGF_INPUT_REPOSITORY_ROOT=/absolute/OpenGGF
+export OGGF_WORKDIR=/absolute/scratch/lua-work
+export OGGF_OUT=/absolute/scratch/scd-lua.csv
+bizhawk/run_bizhawk_lua.sh bizhawk/scd_stage_diagnostic.lua \
+  /absolute/movies/movie.bk2 "/absolute/media/Sonic CD (US).cue"
+python3 traces/compare_scd_stage_diagnostic.py /absolute/scratch/native-trace "$OGGF_OUT"
+```
+
+The diagnostic polls main CPU RAM and BizHawk input-poll lag after each
+completed frame of one stage. Its header identifies the exact BK2 and the
+entry observation. The comparison checks stage identity, entry offset and
+position, row coverage, camera, rings, both clocks, player state and lag.
+The diagnostic does not fingerprint the Word RAM program or observe interrupt
+entry. It has no V5 output, publication authority, sub-CPU or audio coverage.
+Its stage RAM gate can stop at a different row from the native program gate
+on a program change, in which case the comparison reports a coverage mismatch.
+The native producer owns the canonical trace and timing observation.
+
 ## Legacy recorder diagnostics
 
 The six retained gameplay Lua recorders derive their shared

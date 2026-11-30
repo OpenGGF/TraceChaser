@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build and verify deterministic inventories of committed trace fixtures."""
+"""Build and verify deterministic inventories of candidate and committed trace fixtures."""
 
 from __future__ import annotations
 
@@ -87,24 +87,26 @@ def verify_index_inventory(repository_root: Path, fixture_root: Path, expected: 
         raise InventoryVerificationError(differences)
 
 
-def inventory_entry(relative_path: str, content: bytes) -> dict[str, str]:
+def inventory_entry(relative_path: str, content: bytes) -> dict[str, Any]:
     """Create one canonical record from a relative path and exact stored bytes."""
 
     entry = {
         "path": relative_path,
         "kind": file_kind(relative_path),
+        "stored_size": len(content),
         "stored_sha256": sha256(content),
     }
     if relative_path.endswith(".gz"):
         try:
             logical = gzip.decompress(content)
-        except OSError as error:
+        except (OSError, EOFError) as error:
             raise ValueError(f"cannot decompress gzip fixture {relative_path}: {error}") from error
+        entry["logical_size"] = len(logical)
         entry["logical_sha256"] = sha256(logical)
     return entry
 
 
-def inventory_document(files: Iterable[dict[str, str]]) -> dict[str, Any]:
+def inventory_document(files: Iterable[dict[str, Any]]) -> dict[str, Any]:
     """Return a canonical document whose aggregate is independent of JSON layout."""
 
     ordered_files = sorted(files, key=lambda entry: entry["path"])
@@ -126,7 +128,11 @@ def compare_inventory_documents(expected: dict[str, Any], actual: dict[str, Any]
     for path in sorted(expected_files.keys() - actual_files.keys()):
         differences.append(f"removed {path}")
     for path in sorted(expected_files.keys() & actual_files.keys()):
-        for field in ("kind", "stored_sha256", "logical_sha256"):
+        # Old v1 inventories pin hashes only. New inventories also pin lengths.
+        fields = ["kind", "stored_sha256", "logical_sha256"]
+        fields.extend(field for field in ("stored_size", "logical_size")
+                      if field in expected_files[path])
+        for field in fields:
             if expected_files[path].get(field) != actual_files[path].get(field):
                 differences.append(f"changed {path} {field}")
     return sorted(differences)
@@ -168,6 +174,7 @@ def file_kind(relative_path: str) -> str:
         "physics.csv": "physics",
         "aux_state.jsonl": "auxiliary-state",
         "hardware_timing.jsonl": "hardware-timing",
+        "vint_service_timing.jsonl": "vint-service-timing",
         "run_manifest.json": "run-manifest",
     }
     return kinds.get(name, "other")

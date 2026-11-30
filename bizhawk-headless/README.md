@@ -587,9 +587,10 @@ only and must never be installed as a canonical fixture.
 directory. It boots the disc on the same GPGX core in Mega CD mode, replays a
 power-on BK2 and polls main-CPU RAM after each frame. One execute hook counts
 V-INT entries for the `vint_service_timing.jsonl` companion (below); row state
-never comes from it. It is a scratch producer: it is not gated and does not compress
-its payloads. Publishing into a consumer fixture tree is a separate step that
-needs approval.
+never comes from it. Capture to a new directory outside both repositories.
+The producer verifies deterministic gzip for all three payloads before making
+the directory visible. Use `--no-compress` for diagnostics that need plain
+files. Publishing into a consumer fixture tree is a separate approval step.
 
 **Prerequisites.** You supply both inputs and pass them explicitly:
 
@@ -605,19 +606,31 @@ because the RAM map is the USA build's.
 ```bash
 python3 -I bizhawk-headless/scd_stage_movie.py --schedule /abs/scratch/route.schedule.json \
   --output /abs/scratch/route.bk2
-BIZHAWK_HOME=/abs/BizHawk-2.11-linux-x64 bash -c \
-  'source bizhawk-headless/common-env.sh && exec mono bizhawk-headless/bin/Release/BizHawk.Headless.Gpgx.exe \
-     --scd-trace --cue "/abs/media/Sonic CD (US).cue" --bios "/abs/media/Sega CD (U) - M1 V1.10.bin" \
-     --movie /abs/scratch/route.bk2 --output /abs/scratch/new-trace \
-     --tracechaser-root /abs/TraceChaser --input-repository-root /abs/OpenGGF \
-     --fixture-root /abs/OpenGGF/src/test/resources/traces'
+BIZHAWK_HOME=/abs/BizHawk-2.11-linux-x64 bizhawk-headless/run.sh \
+  --scd-trace --cue "/abs/media/Sonic CD (US).cue" --bios "/abs/media/Sega CD (U) - M1 V1.10.bin" \
+  --movie /abs/scratch/route.bk2 --output /abs/scratch/new-trace \
+  --tracechaser-root /abs/TraceChaser --input-repository-root /abs/OpenGGF \
+  --fixture-root /abs/OpenGGF/src/test/resources/traces
+
+python3 traces/validate_trace_v5.py /abs/scratch/new-trace
+python3 traces/trace_fixture_inventory.py generate /abs/scratch/new-trace \
+  --output /abs/scratch/inventory.json
+python3 traces/trace_fixture_inventory.py verify /abs/scratch/new-trace /abs/scratch/inventory.json
 ```
 
 `scd_stage_movie.py` turns a JSON list of held-button ranges (0-based BK2 rows)
 into a BK2 that uses BizHawk 2.11's default GPGX SyncSettings. The movie
 contains inputs only.
 
-**What is recorded.** The output has four files:
+To reproduce exact bytes on another day, pass the original UTC date as
+`--recording-date YYYY-MM-DD` and keep the movie basename unchanged. Verify
+the second output against the first inventory. The inventory contains stored
+lengths and SHA-256 for every file and the corresponding logical values for
+each gzip. CD uses this explicit disc/BIOS path alongside the frozen
+cartridge capture matrix, which compares against a fixed ROM fixture fleet.
+
+**What is recorded.** The output has four files. The three payload names
+below gain `.gz` by default, including an observed-empty timing payload.
 
 - `physics.csv`: the ordinary 42-column level header with S1 formatting.
   Rings come from `rings`, `gameplay_frame_counter` from `levelFrames`, and
@@ -626,7 +639,12 @@ contains inputs only.
 - `aux_state.jsonl`: the S1 standard event set. `object_*`, `slot_dump` and
   `cursor_state` come from the CD spawner, which is S1's ObjPosLoad. S1's
   `s1_obj64_state` is not emitted. A `lag_state` event (the emulator's lag flag
-  and lag count) is added for every row.
+  and lag count) is added for every row. This is GPGX's input-poll detection,
+  shared with the cartridge recorders: the core starts each frame lagged and
+  clears the flag when input is polled. It does not distinguish a V-INT that
+  ran without polling from a VBlank with no V-INT entry. Both observations
+  use the same completed hardware frame; the timing companion needs its
+  entry hook to distinguish the two outcomes.
 - `vint_service_timing.jsonl`: always written, and empty when every row's VBlank
   was serviced. Each line is `{"event":"vint_not_serviced","raw_frame":N}` for a
   trace row N whose frame produced no interrupt entry: native V-INT was still
@@ -645,7 +663,7 @@ contains inputs only.
 - `metadata.json`: written last. It has the v5 envelope, `game: "scd"` and
   `trace_profile: "scd_stage"`. It also records the time zone, the disc stage
   file (for example `R11A`), a SHA-256 of the stage program's MMD header in
-  Word RAM, and the disc, BIOS and movie identities.
+  Word RAM, and the disc, BIOS, movie basename and movie SHA-256.
 
 **When recording starts and stops.** Recording arms on the first frame where
 all of these hold:
@@ -675,7 +693,8 @@ The CD title-card lock (`ctrlLocked`) falls inside the recording.
 **Checks.** `test.sh --filter Scd` runs the unit cases. The recorder does not
 certify itself: `traces/compare_scd_player_reference.py` compares every row
 with the independent OpenGGF `player_reference_probe.cs` output over the same
-disc, BIOS and inputs.
+disc, BIOS and inputs. The [Lua stage diagnostic](../docs/lua-probes.md#sonic-cd-stage-diagnostic)
+also cross-checks overlapping observations from an actual BK2 playback.
 
 `traces/validate_trace_v5.py` accepts `game: "scd"` in metadata and run
 manifests and checks its rows at the ordinary 42-column level width; the

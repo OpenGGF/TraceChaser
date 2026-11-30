@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Produce repeatable, compressed Sonic CD stage candidates in scratch with
+  BK2 name and hash provenance. Include stored and logical sizes in fixture
+  inventories, synthetic V-INT conformance cases, and a same-movie BizHawk
+  Lua diagnostic for stage entry, player state, counters and input-poll lag.
+
 - Record Sonic CD lost V-INTs. `--scd-trace` now always writes
   `vint_service_timing.jsonl`: one `{"event":"vint_not_serviced","raw_frame":N}`
   per trace row whose VBlank produced no observed entry at `VInterrupt`, empty

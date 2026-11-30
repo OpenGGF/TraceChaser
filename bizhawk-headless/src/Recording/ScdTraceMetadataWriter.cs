@@ -23,6 +23,7 @@ namespace OpenGGF.BizHawk.Headless
         public string CueSha256;
         public string DataTrackSha256;
         public string BiosSha1;
+        public string MovieName;
         public string MovieSha256;
     }
 
@@ -30,9 +31,7 @@ namespace OpenGGF.BizHawk.Headless
     /// metadata.json for a Sonic CD stage trace: the S1 level layout and key
     /// order with the native v5 envelope, plus Sonic CD identity keys
     /// (time zone, stage file, stage-program fingerprint, disc/BIOS
-    /// identity) that consumers ignore unless they read them. The game id
-    /// "scd" is outside the current v5 validator's {s1,s2,s3k} set; that is
-    /// a recorded contract gap, not something this writer works around.
+    /// identity) carried in the V5 stage fixture.
     /// </summary>
     public static class ScdTraceMetadataWriter
     {
@@ -120,6 +119,8 @@ namespace OpenGGF.BizHawk.Headless
             json.Append("  \"disc_cue_sha256\": \"").Append(inputs.CueSha256).Append("\",\n");
             json.Append("  \"disc_data_track_sha256\": \"").Append(inputs.DataTrackSha256).Append("\",\n");
             json.Append("  \"bios_sha1\": \"").Append(inputs.BiosSha1).Append("\",\n");
+            json.Append("  \"source_bk2\": \"").Append(RunManifestWriter.JsonEscape(inputs.MovieName))
+                .Append("\",\n");
             json.Append("  \"source_bk2_sha256\": \"").Append(inputs.MovieSha256).Append("\",\n");
             json.Append("  \"rom_checksum\": \"\",\n");
             json.Append("  \"notes\": \"Row N is sampled after BK2 row bk2_frame_offset+N is applied and one hardware frame completes; lag_counter is a placeholder, per-row lag is the lag_state aux event.\"\n");

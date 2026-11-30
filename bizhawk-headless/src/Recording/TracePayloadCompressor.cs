@@ -155,7 +155,8 @@ namespace OpenGGF.BizHawk.Headless
             return MatchesPrefixAndExtension(fileName, "aux_state", ".jsonl")
                 || MatchesPrefixAndExtension(fileName, "physics", ".csv")
                 || fileName == "initialization_timing.jsonl"
-                || fileName == "initialization_hardware_timing.jsonl";
+                || fileName == "initialization_hardware_timing.jsonl"
+                || fileName == ScdVIntServiceObserver.FileName;
         }
 
         internal bool ShouldCompress(string fileName, long length)
@@ -163,6 +164,7 @@ namespace OpenGGF.BizHawk.Headless
             return IsTracePayloadName(fileName)
                 && (fileName == "initialization_timing.jsonl"
                     || fileName == "initialization_hardware_timing.jsonl"
+                    || fileName == ScdVIntServiceObserver.FileName
                     || length >= ThresholdBytes);
         }
 
