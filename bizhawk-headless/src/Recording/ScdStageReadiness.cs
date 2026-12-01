@@ -48,7 +48,7 @@ namespace OpenGGF.BizHawk.Headless
                         if (length < 34 || entry + length > sector.Length || sector[entry + 32] > length - 33)
                             throw new InvalidDataException("Malformed ISO 9660 directory record.");
                         string name = Encoding.ASCII.GetString(sector, entry + 33, sector[entry + 32]);
-                        if (!Regex.IsMatch(name, @"^R[1-7][1-3][A-D]__\.MMD;1$"))
+                        if (name != "SPMM__.MMD;1" && !Regex.IsMatch(name, @"^R[1-8][1-3][A-D]__\.MMD;1$"))
                             continue;
                         result.Add(name.Substring(0, 4), Fingerprint(ReadInt(sector, entry + 2),
                             ReadInt(sector, entry + 10)));

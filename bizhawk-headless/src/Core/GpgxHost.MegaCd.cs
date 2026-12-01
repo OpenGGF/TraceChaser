@@ -18,9 +18,10 @@ namespace OpenGGF.BizHawk.Headless
     /// <see cref="GPGX.GPGXSyncSettings"/> unless the movie supplies its own,
     /// deterministic emulation, GameInfo system GEN.
     /// </summary>
-    public sealed partial class GpgxHost : IScdWordRamReader
+    public sealed partial class GpgxHost : IScdWordRamReader, IScdProgramRamReader
     {
         private MemoryDomain wordRam2M;
+        private MemoryDomain programRam;
 
         public static GpgxHost OpenMegaCd(
             string cuePath,
@@ -65,6 +66,7 @@ namespace OpenGGF.BizHawk.Headless
             }
             var host = new GpgxHost(core);
             host.wordRam2M = core.ServiceProvider.GetService<IMemoryDomains>()["CD WORD RAM (2M)"];
+            host.programRam = core.ServiceProvider.GetService<IMemoryDomains>()["CD PRG RAM"];
             if (host.wordRam2M == null || host.wordRam2M.Size != 262144L)
             {
                 host.Dispose();
@@ -73,6 +75,8 @@ namespace OpenGGF.BizHawk.Headless
             }
             return host;
         }
+
+        public byte ReadProgramRamByte(int offset) => programRam.PeekByte(offset);
 
         /// <summary>Main-CPU view of 2M Word RAM ($200000-$23FFFF); offset 0 is $200000.</summary>
         public byte ReadWordRam2MByte(int offset)
