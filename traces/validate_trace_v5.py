@@ -88,8 +88,10 @@ class Validation:
         fixture_directories = {path.parent for path in metadata_paths}
         run_directories = {path.parent for path in manifest_paths}
         for path in files:
-            if path.name in {FADE_TIMING_FILE, FADE_TIMING_FILE + ".gz", TITLE_LAG_FILE, TITLE_LAG_FILE + ".gz"} and path.parent not in fixture_directories:
+            if path.name in {FADE_TIMING_FILE, FADE_TIMING_FILE + ".gz"} and path.parent not in fixture_directories:
                 self.reject(path, "fade timing requires special-stage segment metadata")
+            if path.name in {TITLE_LAG_FILE, TITLE_LAG_FILE + ".gz"} and path.parent not in fixture_directories:
+                self.reject(path, "title lag requires a Sonic CD title member")
             if path.name in {RESULTS_SETUP_FILE, RESULTS_SETUP_FILE + ".gz"} and path.parent not in run_directories:
                 self.reject(path, "results setup timing requires a Sonic CD run root")
         for path in metadata_paths:
@@ -158,7 +160,7 @@ class Validation:
             members = manifest.get("segments") if isinstance(manifest, dict) else None
             first = members[0] if isinstance(members, list) and members else None
             if (game != "scd" or not isinstance(first, dict) or first.get("kind") != "title_screen"
-                    or first.get("dir") != fixture_directory.name
+                    or manifest.get("game") != "scd" or first.get("dir") != fixture_directory.name
                     or first.get("bk2_frame_offset") != metadata.get("bk2_frame_offset")
                     or first.get("trace_frame_count") != trace_frame_count
                     or manifest.get("source_bk2") != metadata.get("source_bk2")):

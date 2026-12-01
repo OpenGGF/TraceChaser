@@ -129,6 +129,19 @@ class ValidateTraceV5Tests(unittest.TestCase):
                     self.assertNotEqual(0, result.returncode)
                     self.assertIn("line 1 is outside the title lag phase", result.stderr)
 
+    def test_rejects_title_lag_in_a_cartridge_run(self) -> None:
+        title = self.write_fixture("scd", "scd_title", name="title")
+        self.write_manifest({"game": "s1", "source_bk2": "title.bk2", "segments": [
+            {"dir": "title", "kind": "title_screen", "bk2_frame_offset": 10, "trace_frame_count": 1}]})
+        metadata = json.loads((title / "metadata.json").read_text())
+        metadata.update(bk2_frame_offset=10, source_bk2="title.bk2")
+        (title / "metadata.json").write_text(json.dumps(metadata))
+        (title / "physics.csv").write_text("frame,vint_counter,vint_routine\n0,1,0\n")
+        (title / "title_lag_timing.jsonl").write_text("")
+        result = self.validate()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("scd_title must match the leading Sonic CD title member", result.stderr)
+
     def test_rejects_an_unknown_game_in_metadata_and_manifest(self) -> None:
         fixture = self.write_fixture("s4", "complete_run")
         self.write_manifest({"game": "s4"})
