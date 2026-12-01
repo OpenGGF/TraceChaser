@@ -756,7 +756,15 @@ They share the entering `special_stage_index`. The recorder observes
 (Special Stage/Main.asm:162–166,348–353). It closes the results span on
 `.Done`'s handoff to the exit fade (Main.asm:393–402). Both profiles store
 one CSV row per physical BK2 frame in the represented span. The input column
-uses the full Genesis pad byte. The gameplay rows sample SPSS Sonic state and
+uses the full Genesis pad byte.
+The special-stage member also contains `special_stage_fade_timing.jsonl.gz`.
+Its segment-local `raw_frame` rows record `special_stage_fade_lag` with
+handler `vint_lag` and end with `special_stage_fade_end` with handler
+`vint_copy_stage1_1`. The observer hooks the installed SPMM handler's lag
+branch and the return from `FadeFromWhite`. It checks that 25 ordinary
+VSyncs ran and that each covered physical row had one qualified interrupt.
+The marker bounds the recorded phase for validation.
+The gameplay rows sample SPSS Sonic state and
 the timer fraction. Results rows sample SPMM's tally and the campaign's Time
 Stones and next special-stage ID. The next level's metadata observes the Time
 Stones again on its first comparable row.

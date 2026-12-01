@@ -20,6 +20,11 @@ namespace OpenGGF.BizHawk.Headless
         private const uint ResultsFirstVSync = 0xFF23F0;
         private const uint ResultsExitFade = 0xFF24A8;
         private const uint VInterrupt = 0xFF2A50;
+        // Start's return from FadeFromWhite and VInterrupt's unarmed VSync branch
+        // (src/Special Stage/Main.asm:166-168, 884-890, 999-1007).
+        private const uint StageFadeReturned = 0xFF214C;
+        private const uint VIntLag = 0xFF2C0C;
+        private const int EntryFadeVSyncs = 1 + 3 * 8;
         private const int VIntRoutine = 0xFA40;
 
         internal const int TimeStones = 0x0F20;
@@ -29,6 +34,14 @@ namespace OpenGGF.BizHawk.Headless
         private readonly IDisposable resultsStart;
         private readonly IDisposable resultsExit;
         private readonly IDisposable vint;
+        private readonly IDisposable lag;
+        private readonly IDisposable fadeReturn;
+        private bool entryFade;
+        private bool fadeReturned;
+        private int fadeInterruptsOnRow;
+        private int fadeVSyncs;
+        private bool lagOnRow;
+        private bool fadeVSyncOnRow;
         private Program pending;
         private bool armed;
         private bool exit;
@@ -36,6 +49,7 @@ namespace OpenGGF.BizHawk.Headless
         private Program current;
 
         internal enum Program { None, Stage, Results }
+        internal enum FadeTiming { None, Lag, End }
 
         internal ScdSpecialRunObserver(IGpgxHost host)
         {
@@ -45,7 +59,11 @@ namespace OpenGGF.BizHawk.Headless
             {
                 if (armed && IsSpecialProgram()
                     && S1Ram.U32(host, (int)(StageFirstVSync & 0xFFFF)) == 0x61002004)
+                {
                     pending = Program.Stage;
+                    entryFade = true;
+                    fadeVSyncs = 0;
+                }
             });
             resultsStart = host.RegisterExecuteCallback(ResultsFirstVSync, () =>
             {
@@ -59,11 +77,33 @@ namespace OpenGGF.BizHawk.Headless
                     && S1Ram.U32(host, (int)(ResultsExitFade & 0xFFFF)) == 0x61001A72)
                     exit = true;
             });
+            lag = host.RegisterExecuteCallback(VIntLag, () =>
+            {
+                if (entryFade && current == Program.Stage && IsSpecialProgram()
+                    && S1Ram.U32(host, (int)(VIntLag & 0xFFFF)) == 0x0CB8FFFF)
+                    lagOnRow = true;
+            });
+            fadeReturn = host.RegisterExecuteCallback(StageFadeReturned, () =>
+            {
+                if (entryFade && current == Program.Stage && IsSpecialProgram()
+                    && S1Ram.U32(host, (int)(StageFadeReturned & 0xFFFF) - 4) == 0x61001E52
+                    && S1Ram.U32(host, (int)(StageFadeReturned & 0xFFFF)) == 0x11FC0001)
+                    fadeReturned = true;
+            });
             vint = host.RegisterExecuteCallback(VInterrupt, () =>
             {
-                if (pending == Program.None || !IsSpecialProgram() || (S1Ram.U8(host, 0x0F00) & 1) == 0)
-                    return;
+                if (!IsSpecialProgram()) return;
+                bool waiting = (S1Ram.U8(host, 0x0F00) & 1) != 0;
                 int routine = S1Ram.U16(host, VIntRoutine);
+                if (entryFade)
+                {
+                    fadeInterruptsOnRow++;
+                    if (waiting && routine != 0)
+                        throw new InvalidDataException("Unexpected V-INT routine during special-stage entry fade: " + routine);
+                    fadeVSyncOnRow = waiting;
+                    if (waiting) fadeVSyncs++;
+                }
+                if (pending == Program.None || !waiting) return;
                 if (routine != (pending == Program.Stage ? 0 : 5))
                     throw new InvalidDataException("Unexpected special-stage entry V-INT routine " + routine);
                 current = pending;
@@ -73,8 +113,27 @@ namespace OpenGGF.BizHawk.Headless
 
         internal void Arm() => armed = true;
 
-        internal Program CloseRow(IGpgxHost host, out bool finished)
+        internal Program CloseRow(IGpgxHost host, out bool finished, out FadeTiming timing)
         {
+            timing = FadeTiming.None;
+            if (entryFade && current == Program.Stage)
+            {
+                if (fadeInterruptsOnRow != 1 || lagOnRow == fadeVSyncOnRow)
+                    throw new InvalidDataException("Expected exactly one qualified interrupt on a special-stage entry fade row.");
+                if (fadeReturned)
+                {
+                    if (lagOnRow || fadeVSyncs != EntryFadeVSyncs)
+                        throw new InvalidDataException("Unexpected final special-stage fade VSync.");
+                    timing = FadeTiming.End;
+                    entryFade = false;
+                    fadeReturned = false;
+                }
+                else if (lagOnRow)
+                    timing = FadeTiming.Lag;
+            }
+            fadeInterruptsOnRow = 0;
+            lagOnRow = false;
+            fadeVSyncOnRow = false;
             // Results sets routine 6 before the whiteout. This is an intra-program
             // gap, while the later level return is a distinct disc load.
             Program sampled = current;
@@ -95,6 +154,8 @@ namespace OpenGGF.BizHawk.Headless
         public void Dispose()
         {
             vint.Dispose();
+            fadeReturn.Dispose();
+            lag.Dispose();
             resultsExit.Dispose();
             resultsStart.Dispose();
             stageStart.Dispose();
@@ -110,6 +171,8 @@ namespace OpenGGF.BizHawk.Headless
         private readonly int stageIndex;
         private readonly bool results;
         private readonly StreamWriter physics;
+        private readonly StreamWriter fadeTiming;
+        private bool fadeEnded;
         private int rows;
 
         internal ScdSpecialRunCapture(string output, int segmentIndex, int offset, int stageIndex, bool results)
@@ -121,13 +184,30 @@ namespace OpenGGF.BizHawk.Headless
             directory = Path.Combine(output, name);
             Directory.CreateDirectory(directory);
             physics = new StreamWriter(Path.Combine(directory, "physics.csv"), false, new UTF8Encoding(false)) { NewLine = "\n" };
+            if (!results)
+                fadeTiming = new StreamWriter(Path.Combine(directory, "special_stage_fade_timing.jsonl"),
+                    false, new UTF8Encoding(false)) { NewLine = "\n" };
             physics.WriteLine(results
                 ? "frame,input,score,lives,ring_bonus,time_bonus,extra_lives,time_stones,next_special_stage,complete"
                 : "frame,input,x,y,z,x_speed,y_speed,routine,flags,animation,mapping_frame,timer_fraction");
         }
 
-        internal void Sample(Bk2Frame input, IGpgxHost host, IScdProgramRamReader sub, bool finished)
+        internal void Sample(Bk2Frame input, IGpgxHost host, IScdProgramRamReader sub, bool finished,
+            ScdSpecialRunObserver.FadeTiming timing)
         {
+            if (timing != ScdSpecialRunObserver.FadeTiming.None)
+            {
+                if (fadeTiming == null || fadeEnded)
+                    throw new InvalidDataException("Special-stage fade timing outside its entry fade.");
+                fadeEnded = timing == ScdSpecialRunObserver.FadeTiming.End;
+                var entry = new JObject
+                {
+                    ["event"] = fadeEnded ? "special_stage_fade_end" : "special_stage_fade_lag",
+                    ["raw_frame"] = rows,
+                    ["handler"] = fadeEnded ? "vint_copy_stage1_1" : "vint_lag"
+                };
+                fadeTiming.WriteLine(entry.ToString(Newtonsoft.Json.Formatting.None));
+            }
             int ReadSubWord(int at) => (sub.ReadProgramRamByte(at) << 8) | sub.ReadProgramRamByte(at + 1);
             uint ReadSubLong(int at) => ((uint)ReadSubWord(at) << 16) | (uint)ReadSubWord(at + 2);
             uint[] observation = results
@@ -160,11 +240,12 @@ namespace OpenGGF.BizHawk.Headless
         {
             Dispose();
             if (rows == 0) throw new InvalidDataException("Empty Sonic CD special program segment.");
-            string file = Path.Combine(directory, "physics.csv");
+            if (!results && !fadeEnded)
+                throw new InvalidDataException("Missing observed end of Sonic CD special-stage entry fade.");
             if (compress)
             {
-                new TracePayloadCompressor(0).CompressAndVerify(file, file + TracePayloadCompressor.GzipExtension);
-                File.Delete(file);
+                Compress("physics.csv");
+                if (!results) Compress("special_stage_fade_timing.jsonl");
             }
             var segment = new JObject
             {
@@ -189,6 +270,17 @@ namespace OpenGGF.BizHawk.Headless
             return segment;
         }
 
-        public void Dispose() => physics.Dispose();
+        private void Compress(string name)
+        {
+            string file = Path.Combine(directory, name);
+            new TracePayloadCompressor(0).CompressAndVerify(file, file + TracePayloadCompressor.GzipExtension);
+            File.Delete(file);
+        }
+
+        public void Dispose()
+        {
+            physics.Dispose();
+            fadeTiming?.Dispose();
+        }
     }
 }

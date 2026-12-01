@@ -378,6 +378,24 @@ class V5ConformanceContractTests(unittest.TestCase):
                     self.assertEqual(1, len(validator.errors))
                     self.assertIn(message, validator.errors[0])
 
+    def test_cd_special_fade_rejects_inactive_order_and_handler(self):
+        from traces.validate_trace_v5 import FADE_TIMING_FILE, Validation
+        member = COMMITTED_PACK / "fixtures" / "accept-cd-entry" / "special"
+        lag, second, end = map(json.loads, (member / FADE_TIMING_FILE).read_text().splitlines())
+        with tempfile.TemporaryDirectory() as scratch:
+            path = Path(scratch) / FADE_TIMING_FILE
+            for events, message in (
+                ([lag, second, end, {**lag, "raw_frame": 27}], "is outside the entry fade"),
+                ([second, lag, end], "raw_frame must be strictly increasing"),
+                ([{**lag, "handler": "vint_copy_stage1_1"}, end], "has invalid handler for its event"),
+            ):
+                with self.subTest(events=events):
+                    path.write_text("".join(json.dumps(event) + "\n" for event in events))
+                    validator = Validation(path.parent)
+                    validator.validate_special_stage_fade(path, 29)
+                    self.assertEqual(1, len(validator.errors))
+                    self.assertIn(message, validator.errors[0])
+
     def test_cd_special_results_reject_foreign_stage_identity(self):
         from traces.validate_trace_v5 import Validation
         accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"

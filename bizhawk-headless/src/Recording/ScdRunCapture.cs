@@ -40,7 +40,7 @@ namespace OpenGGF.BizHawk.Headless
                     host.Advance();
                     ScdTraceCaptureRunner.RequireCompleted(host, index + 1);
 
-                    var program = observer.CloseRow(host, out bool completedResults);
+                    var program = observer.CloseRow(host, out bool completedResults, out var fadeTiming);
                     if (excursion != null && program == ScdSpecialRunObserver.Program.None)
                     {
                         segments.Add(excursion.Finish(inputs, date, compress));
@@ -64,7 +64,7 @@ namespace OpenGGF.BizHawk.Headless
                             AddTransition(transitions, segments.Count, results ? "special_results" : "giant_ring", sourceEnd);
                             excursion = new ScdSpecialRunCapture(output, segments.Count, index, specialIndex, results);
                         }
-                        excursion.Sample(input, host, (IScdProgramRamReader)wordRam, completedResults);
+                        excursion.Sample(input, host, (IScdProgramRamReader)wordRam, completedResults, fadeTiming);
                         if (completedResults)
                         {
                             segments.Add(excursion.Finish(inputs, date, compress));

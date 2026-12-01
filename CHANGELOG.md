@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Record serviced Sonic CD special-stage entry fade lag in a dedicated V5
+  companion. The run observer qualifies the installed `VInt_Lag` branch and
+  the return from `FadeFromWhite`. The validator checks the observed phase
+  envelope, strict ordering and handler identity.
+
 - Add `--scd-run` for scratch recordings of continuous Sonic CD act advances
   and time warps. Record a V5 manifest with stage program identities and
   physical BK2 spans, observe lost V-INTs independently in each stage, and
