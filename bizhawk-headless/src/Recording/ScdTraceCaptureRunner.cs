@@ -88,17 +88,7 @@ namespace OpenGGF.BizHawk.Headless
                         && S1Ram.U16(host, ScdRam.PlayerBase + ScdRam.OffPlayerMoveLock) == 0)
                     {
                         offset = host.CompletedFrame;
-                        start = new ScdTraceStart
-                        {
-                            ZoneId = S1Ram.U8(host, ScdRam.Zone),
-                            ActRaw = S1Ram.U8(host, ScdRam.Act),
-                            TimeZoneRaw = S1Ram.U8(host, ScdRam.TimeZone),
-                            GoodFuture = S1Ram.U8(host, ScdRam.GoodFuture),
-                            StartX = S1Ram.U16(host, ScdRam.PlayerBase + S1Ram.OffXPos),
-                            StartY = S1Ram.U16(host, ScdRam.PlayerBase + S1Ram.OffYPos),
-                            RngSeed = S1Ram.U32(host, ScdRam.RngSeed),
-                            StageProgramHeaderSha256 = StageProgramHeaderSha256(wordRam)
-                        };
+                        start = ObserveStart(host, wordRam);
                     }
                 }
 
@@ -146,6 +136,21 @@ namespace OpenGGF.BizHawk.Headless
             }
         }
 
+        internal static ScdTraceStart ObserveStart(IGpgxHost host, IScdWordRamReader wordRam)
+        {
+            return new ScdTraceStart
+            {
+                ZoneId = S1Ram.U8(host, ScdRam.Zone),
+                ActRaw = S1Ram.U8(host, ScdRam.Act),
+                TimeZoneRaw = S1Ram.U8(host, ScdRam.TimeZone),
+                GoodFuture = S1Ram.U8(host, ScdRam.GoodFuture),
+                StartX = S1Ram.U16(host, ScdRam.PlayerBase + S1Ram.OffXPos),
+                StartY = S1Ram.U16(host, ScdRam.PlayerBase + S1Ram.OffYPos),
+                RngSeed = S1Ram.U32(host, ScdRam.RngSeed),
+                StageProgramHeaderSha256 = StageProgramHeaderSha256(wordRam)
+            };
+        }
+
         /// <summary>Stage engine is past LevelStart initialization with Sonic in slot 0.</summary>
         public static bool InStageMainLoop(IGpgxHost host)
         {
@@ -162,7 +167,7 @@ namespace OpenGGF.BizHawk.Headless
                 return "sha256:" + BitConverter.ToString(sha.ComputeHash(header)).Replace("-", "").ToLowerInvariant();
         }
 
-        private static void RequireCompleted(IGpgxHost host, int expected)
+        internal static void RequireCompleted(IGpgxHost host, int expected)
         {
             if (host.CompletedFrame != expected)
                 throw new InvalidOperationException("GPGX CompletedFrame is " + host.CompletedFrame
@@ -180,6 +185,7 @@ namespace OpenGGF.BizHawk.Headless
     internal static class ScdTraceCommand
     {
         internal const string Flag = "--scd-trace";
+        internal const string RunFlag = "--scd-run";
 
         // Sonic CD (USA) user-supplied media identity (media-inventory, 2026-10-23).
         internal const string UsaCueSha256 = "2095ccb49d635333ed0dee8bf12b8b43f61a2330dd2fdd24b6a9189e1195fc7e";
@@ -190,11 +196,12 @@ namespace OpenGGF.BizHawk.Headless
 
         internal static bool IsRequested(string[] args)
         {
-            return args != null && args.Length > 0 && args[0] == Flag;
+            return args != null && args.Length > 0 && (args[0] == Flag || args[0] == RunFlag);
         }
 
         internal static int Run(string[] args, TextWriter stdout)
         {
+            bool run = args[0] == RunFlag;
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             bool compress = true;
             for (int i = 1; i < args.Length; i++)
@@ -247,6 +254,17 @@ namespace OpenGGF.BizHawk.Headless
             string[] payloadNames = { "physics.csv", "aux_state.jsonl", ScdVIntServiceObserver.FileName };
             try
             {
+                if (run)
+                {
+                    using (GpgxHost host = GpgxHost.OpenMegaCd(cue, bios, UsaFirmwareId, UsaBiosSha1, movie.SyncSettings))
+                    {
+                        ScdRunCapture.Capture(movie, host, host, inputs, recordingDate, staging,
+                            Path.GetFileName(output), compress);
+                    }
+                    Directory.Move(staging, output);
+                    stdout.WriteLine("SCD_RUN output=" + output);
+                    return 0;
+                }
                 var metadata = new StringWriter(CultureInfo.InvariantCulture);
                 using (GpgxHost host = GpgxHost.OpenMegaCd(cue, bios, UsaFirmwareId, UsaBiosSha1, movie.SyncSettings))
                 using (var physics = new StreamWriter(Path.Combine(staging, payloadNames[0]), false, encoding))

@@ -4,6 +4,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Text;
+using Newtonsoft.Json.Linq;
 
 namespace OpenGGF.BizHawk.Headless.Tests
 {
@@ -27,6 +28,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
         public static void Register(ICollection<TestMain.TestCase> tests)
         {
+            tests.Add(new TestMain.TestCase("ScdRunCapture records adjacent stage spans and re-arms V-INT", RecordsStageRun));
             tests.Add(new TestMain.TestCase("ScdTraceCsvWriter reads the Sonic CD stage globals", RowReadsCdGlobals));
             tests.Add(new TestMain.TestCase("ScdTraceMetadataWriter names disc stage files", NamesStageFiles));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner arms after LevelStart and stops when it re-enters", ArmsAndStops));
@@ -39,6 +41,48 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("Scd timing payload is compressed even when empty", CompressesEmptyTiming));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects two V-INT entries in one frame", RejectsTwoEntriesInOneFrame));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects a V-INT vector change during recording", RejectsVectorChange));
+        }
+
+        private static void RecordsStageRun()
+        {
+            var wordRam = new FakeWordRam();
+            var host = new FakeS1Host((h, frame) =>
+            {
+                bool stage = frame <= 3 || frame >= 7;
+                h.Ram[ScdRam.LevelStarted] = (byte)(stage ? 1 : 0);
+                h.Ram[ScdRam.PlayerBase] = (byte)(stage ? 1 : 0);
+                h.Ram[ScdRam.TimeZone] = 1;
+                h.Ram[ScdRam.Act] = (byte)(frame >= 7 ? 1 : 0);
+                h.Ram[ScdRam.LevelFrames + 1] = (byte)(frame >= 7 ? frame - 7 : Math.Min(frame - 1, 1));
+                InstallVector(h);
+                Enter(h, frame == 3 ? 0 : 1);
+            });
+            string output = TestScratch.CreateRootPath("scd-run");
+            Directory.CreateDirectory(output);
+            try
+            {
+                WithMovie(9, movie =>
+                    ScdRunCapture.Capture(movie, host, wordRam, Inputs(), "2026-12-01", output, "test", false));
+                AssertEx.Equal(9, host.CompletedFrame);
+                var manifest = JObject.Parse(File.ReadAllText(Path.Combine(output, "run_manifest.json")));
+                var segments = (JArray)manifest["segments"];
+                AssertEx.Equal(2, segments.Count);
+                AssertEx.Equal("R11A", (string)segments[0]["stage_file"]);
+                AssertEx.Equal(1, (int)segments[0]["bk2_frame_offset"]);
+                AssertEx.Equal(2, (int)segments[0]["trace_frame_count"]);
+                AssertEx.Equal("R12A", (string)segments[1]["stage_file"]);
+                AssertEx.Equal(7, (int)segments[1]["bk2_frame_offset"]);
+                AssertEx.Equal(2, (int)segments[1]["trace_frame_count"]);
+                AssertEx.Equal("level_advance", (string)manifest["transitions"][0]["entry_kind"]);
+                AssertEx.Equal(3, (int)manifest["transitions"][0]["mode_change_bk2_frame"]);
+                AssertEx.Equal("{\"event\":\"vint_not_serviced\",\"raw_frame\":1}\n",
+                    File.ReadAllText(Path.Combine(output, "000-R11A", ScdVIntServiceObserver.FileName)));
+                AssertEx.Equal("", File.ReadAllText(Path.Combine(output, "001-R12A", ScdVIntServiceObserver.FileName)));
+            }
+            finally
+            {
+                Directory.Delete(output, true);
+            }
         }
 
         private static void CompressesEmptyTiming()

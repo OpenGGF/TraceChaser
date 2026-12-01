@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add `--scd-run` for scratch recordings of continuous Sonic CD act advances
+  and time warps. Record a V5 manifest with stage program identities and
+  physical BK2 spans, and observe lost V-INTs independently in each stage.
+
 - Produce repeatable, compressed Sonic CD stage candidates in scratch with
   BK2 name and hash provenance. Include stored and logical sizes in fixture
   inventories, synthetic V-INT conformance cases, and a same-movie BizHawk
