@@ -7,7 +7,7 @@ using Newtonsoft.Json.Linq;
 
 namespace OpenGGF.BizHawk.Headless
 {
-    /// <summary>Observes stage-to-stage boundaries in one power-on BK2 playback.</summary>
+    /// <summary>Observes campaign program boundaries in one power-on BK2 playback.</summary>
     internal static class ScdRunCapture
     {
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
@@ -19,6 +19,9 @@ namespace OpenGGF.BizHawk.Headless
             var transitions = new JArray();
             var readiness = new List<string>();
             SegmentCapture active = null;
+            ScdSpecialRunCapture excursion = null;
+            int specialIndex = -1;
+            bool finishedResults = false;
             ScdTraceStart previousStage = null;
             string stageHeader = null;
             int sourceEnd = -1;
@@ -26,6 +29,7 @@ namespace OpenGGF.BizHawk.Headless
             bool specialStage = false;
             bool interveningProgram = false;
             int index = 0;
+            using (var observer = new ScdSpecialRunObserver(host))
             try
             {
                 foreach (Bk2Frame input in movie.OpenFrameStream())
@@ -36,6 +40,41 @@ namespace OpenGGF.BizHawk.Headless
                     host.Advance();
                     ScdTraceCaptureRunner.RequireCompleted(host, index + 1);
 
+                    var program = observer.CloseRow(host, out bool completedResults);
+                    if (excursion != null && program == ScdSpecialRunObserver.Program.None)
+                    {
+                        segments.Add(excursion.Finish(inputs, date, compress));
+                        excursion = null;
+                        sourceEnd = index;
+                    }
+                    if (program != ScdSpecialRunObserver.Program.None)
+                    {
+                        bool results = program == ScdSpecialRunObserver.Program.Results;
+                        if (excursion == null)
+                        {
+                            if (active != null || (results ? specialIndex < 0 : !specialStage || specialIndex >= 0)
+                                || !(wordRam is IScdProgramRamReader))
+                                throw new InvalidDataException("Unexpected special program at BK2 row " + index);
+                            if (!results)
+                            {
+                                specialIndex = S1Ram.U8(host, ScdSpecialRunObserver.CurrentSpecialStage);
+                                if (specialIndex > 6) throw new InvalidDataException("Invalid native special stage index.");
+                                readiness.Add(ScdStageReadiness.Format(index, readiness.Count, stagePrograms["SPMM"]));
+                            }
+                            AddTransition(transitions, segments.Count, results ? "special_results" : "giant_ring", sourceEnd);
+                            excursion = new ScdSpecialRunCapture(output, segments.Count, index, specialIndex, results);
+                        }
+                        excursion.Sample(input, host, (IScdProgramRamReader)wordRam, completedResults);
+                        if (completedResults)
+                        {
+                            segments.Add(excursion.Finish(inputs, date, compress));
+                            excursion = null;
+                            sourceEnd = index + 1;
+                            finishedResults = true;
+                        }
+                        index++;
+                        continue;
+                    }
                     bool inStage = ScdTraceCaptureRunner.InStageMainLoop(host);
                     if (stageHeader != null)
                     {
@@ -52,8 +91,17 @@ namespace OpenGGF.BizHawk.Headless
                         {
                             int timeZone = S1Ram.U8(host, ScdRam.TimeZone);
                             if ((timeZone & 0x80) != 0) warpPeriod = timeZone & 0x7F;
-                            specialStage |= S1Ram.U8(host, ScdRam.SpecialStage) != 0;
+                            if (!specialStage && S1Ram.U8(host, ScdRam.SpecialStage) != 0)
+                            {
+                                specialStage = true;
+                                observer.Arm();
+                            }
                             bool first = active.IsFirstRow;
+                            if (first && finishedResults)
+                            {
+                                active.ReturnedTimeStones = S1Ram.U8(host, ScdSpecialRunObserver.TimeStones);
+                                finishedResults = false;
+                            }
                             bool levelLoopServiced = active.Sample(input, host);
                             if (first && previousStage != null)
                             {
@@ -79,17 +127,12 @@ namespace OpenGGF.BizHawk.Headless
                         stageHeader = start.StageProgramHeaderSha256;
                         if (previousStage != null)
                         {
-                            string kind = TransitionKind(previousStage, start, warpPeriod, specialStage,
-                                interveningProgram);
-                            transitions.Add(new JObject
-                            {
-                                ["from_segment"] = segments.Count - 1,
-                                ["to_segment"] = segments.Count,
-                                ["entry_kind"] = kind,
-                                ["mode_change_bk2_frame"] = sourceEnd
-                            });
+                            string kind = TransitionKind(previousStage, start, warpPeriod,
+                                specialStage, interveningProgram, finishedResults);
+                            AddTransition(transitions, segments.Count, kind, sourceEnd);
                         }
                         active = new SegmentCapture(output, segments.Count, index + 1, start, host, wordRam);
+                        specialIndex = -1;
                         warpPeriod = -1;
                         specialStage = false;
                         interveningProgram = false;
@@ -103,6 +146,7 @@ namespace OpenGGF.BizHawk.Headless
             }
             finally
             {
+                excursion?.Dispose();
                 active?.Dispose();
             }
             string readinessPath = Path.Combine(output, ScdStageReadiness.FileName);
@@ -128,15 +172,29 @@ namespace OpenGGF.BizHawk.Headless
             File.WriteAllText(Path.Combine(output, "run_manifest.json"), manifest.ToString() + "\n", Utf8);
         }
 
+        private static void AddTransition(JArray transitions, int destination, string kind, int sourceEnd)
+        {
+            transitions.Add(new JObject
+            {
+                ["from_segment"] = destination - 1,
+                ["to_segment"] = destination,
+                ["entry_kind"] = kind,
+                ["mode_change_bk2_frame"] = sourceEnd
+            });
+        }
+
         private static string TransitionKind(ScdTraceStart source, ScdTraceStart destination,
-            int warpPeriod, bool specialStage, bool interveningProgram)
+            int warpPeriod, bool specialStage, bool interveningProgram, bool finishedResults)
         {
             if (warpPeriod >= 0 && interveningProgram && source.ZoneId == destination.ZoneId && source.ActRaw == destination.ActRaw
                 && source.TimeZoneRaw != destination.TimeZoneRaw && warpPeriod == destination.TimeZoneRaw)
                 return "time_warp";
-            if (warpPeriod < 0 && !specialStage && !interveningProgram && source.ZoneId == destination.ZoneId
+            if (warpPeriod < 0 && source.ZoneId == destination.ZoneId
                 && source.ActRaw < 2 && destination.ActRaw == source.ActRaw + 1)
-                return "level_advance";
+            {
+                if (specialStage && finishedResults) return "stage_exit";
+                if (!specialStage && !interveningProgram) return "level_advance";
+            }
             throw new InvalidDataException("Unsupported Sonic CD run boundary: " + StageFile(source)
                 + " -> " + StageFile(destination) + ".");
         }
@@ -161,6 +219,7 @@ namespace OpenGGF.BizHawk.Headless
             private int previousLevelFrames;
 
             internal ScdTraceStart Start { get; }
+            internal int? ReturnedTimeStones { get; set; }
 
             internal SegmentCapture(string output, int segmentIndex, int offset, ScdTraceStart start,
                 IGpgxHost host, IScdWordRamReader wordRam)
@@ -227,8 +286,14 @@ namespace OpenGGF.BizHawk.Headless
                         File.Delete(plain);
                     }
                 }
-                File.WriteAllText(Path.Combine(directory, "metadata.json"),
-                    ScdTraceMetadataWriter.Format(Start, inputs, offset, row, date), Utf8);
+                string metadata = ScdTraceMetadataWriter.Format(Start, inputs, offset, row, date);
+                if (ReturnedTimeStones.HasValue)
+                {
+                    var withStones = JObject.Parse(metadata);
+                    withStones["time_stones"] = ReturnedTimeStones.Value;
+                    metadata = withStones + "\n";
+                }
+                File.WriteAllText(Path.Combine(directory, "metadata.json"), metadata, Utf8);
                 return new JObject
                 {
                     ["dir"] = name,

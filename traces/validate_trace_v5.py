@@ -13,8 +13,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 
-# Sonic CD ("scd") stage traces use the ordinary 42-column level layout; the
-# game id selects nothing else in this validator.
+# Sonic CD level traces use the ordinary 42-column level layout.
 GAMES = frozenset({"s1", "s2", "s3k", "scd"})
 GAME_LIST = ", ".join(sorted(GAMES))
 LEGACY_KEYS = frozenset({
@@ -25,6 +24,8 @@ SPECIAL_STAGE_WIDTHS = {
     ("s1", "s1_special_stage"): 14,
     ("s2", "s2_special_stage"): 48,
     ("s3k", "s3k_special_stage"): 20,
+    ("scd", "scd_special_stage"): 12,
+    ("scd", "scd_special_results"): 10,
 }
 SPECIAL_STAGE_PROFILE_OWNERS = {
     profile: game for game, profile in SPECIAL_STAGE_WIDTHS
@@ -122,7 +123,7 @@ class Validation:
             self.validate_timing(timing, trace_frame_count)
         vint_service = self.single_payload(fixture_directory, VINT_SERVICE_FILE, required=False)
         if vint_service is not None:
-            if game not in VINT_SERVICE_GAMES:
+            if game not in VINT_SERVICE_GAMES or profile != "scd_stage":
                 self.reject(vint_service, f"{VINT_SERVICE_FILE} is declared only for scd stage traces")
             elif valid_trace_frame_count and physics is not None:
                 self.validate_vint_service(vint_service, physics, trace_frame_count)
@@ -150,8 +151,13 @@ class Validation:
             self.reject(path, "dynamic_art_gap_transitions must be an array")
         self.validate_manifest_member_order(path, manifest)
         timing = self.single_payload(path.parent, "hardware_timing.jsonl", required=False)
-        if timing is not None:
-            self.validate_run_stage_readiness(timing, manifest)
+        if manifest.get("game") == "scd":
+            if timing is None:
+                self.reject(path, "Sonic CD run requires recorded disc program readiness")
+            else:
+                self.validate_run_stage_readiness(timing, manifest)
+        elif timing is not None:
+            self.reject(timing, "stage readiness requires a Sonic CD run manifest")
         interstitial = path.parent / "hardware_timing_interstitial.jsonl"
         if interstitial.is_file():
             self.validate_interstitial_timing(interstitial)
@@ -257,23 +263,56 @@ class Validation:
                 or not isinstance(transitions, list) or len(transitions) != len(segments) - 1):
             self.reject(path, "stage readiness requires adjacent stage transitions")
             return
-        if any(not isinstance(seg, dict) or seg.get("trace_profile") != "scd_stage"
-               or type(seg.get("bk2_frame_offset")) is not int
-               or type(seg.get("trace_frame_count")) is not int
-               for seg in segments):
-            self.reject(path, "stage readiness requires valid stage spans")
+        profiles = {"level": "scd_stage", "special_stage": "scd_special_stage",
+                    "special_stage_results": "scd_special_results"}
+        for seg in segments:
+            if (not isinstance(seg, dict) or not isinstance(seg.get("kind"), str)
+                    or seg["kind"] not in profiles
+                    or seg.get("trace_profile") != profiles[seg["kind"]]
+                    or type(seg.get("bk2_frame_offset")) is not int or seg["bk2_frame_offset"] < 0
+                    or type(seg.get("trace_frame_count")) is not int or seg["trace_frame_count"] <= 0):
+                self.reject(path, "stage readiness requires valid program spans")
+                return
+            if seg["kind"] == "level":
+                if ("special_stage_index" in seg or not isinstance(seg.get("stage_file"), str)
+                        or type(seg.get("zone_id")) is not int or type(seg.get("act")) is not int):
+                    self.reject(path, "invalid Sonic CD level identity")
+                    return
+            elif (type(seg.get("special_stage_index")) is not int
+                  or not 0 <= seg["special_stage_index"] < 7
+                  or any(field in seg for field in ("stage_file", "zone_id", "act"))):
+                self.reject(path, "invalid Sonic CD special program identity")
+                return
+        if segments[0]["kind"] != "level" or segments[-1]["kind"] != "level":
+            self.reject(path, "Sonic CD runs start and end in levels")
             return
-        starts = [seg["bk2_frame_offset"] for seg in segments]
-        if any(not isinstance(edge, dict) or edge.get("from_segment") != index
-               or edge.get("to_segment") != index + 1
-               or edge.get("entry_kind") not in ("level_advance", "time_warp")
-               or edge.get("mode_change_bk2_frame") != starts[index] + segments[index]["trace_frame_count"]
-               for index, edge in enumerate(transitions)):
-            self.reject(path, "stage readiness requires adjacent stage transitions")
-            return
-        spans = [(edge["mode_change_bk2_frame"], starts[index + 1])
-                 for index, edge in enumerate(transitions)]
-        count = starts[-1] + segments[-1]["trace_frame_count"]
+        expected_kinds = {
+            ("level", "level"): ("level_advance", "time_warp"),
+            ("level", "special_stage"): ("giant_ring",),
+            ("special_stage", "special_stage_results"): ("special_results",),
+            ("special_stage_results", "level"): ("stage_exit",),
+        }
+        spans = []
+        for index, edge in enumerate(transitions):
+            source, destination = segments[index:index + 2]
+            kinds = expected_kinds.get((source["kind"], destination["kind"]), ())
+            end = source["bk2_frame_offset"] + source["trace_frame_count"]
+            start = destination["bk2_frame_offset"]
+            if (not isinstance(edge, dict) or edge.get("from_segment") != index
+                    or edge.get("to_segment") != index + 1 or edge.get("entry_kind") not in kinds
+                    or edge.get("mode_change_bk2_frame") != end or start < end
+                    or any(field in edge for field in ("gap_admission_runs", "rings_before", "rings_after",
+                                                       "emeralds_before", "emeralds_after", "saved_x_pos",
+                                                       "saved_y_pos", "last_star_post_hit", "special_bonus_entry_flag"))):
+                self.reject(path, "stage readiness requires adjacent program transitions")
+                return
+            if edge["entry_kind"] == "special_results":
+                if source["special_stage_index"] != destination["special_stage_index"]:
+                    self.reject(path, "special results must retain the entering stage identity")
+                    return
+            else:
+                spans.append((end, start))
+        count = segments[-1]["bk2_frame_offset"] + segments[-1]["trace_frame_count"]
         self.validate_timing(path, count, spans)
 
     def validate_timing(self, path: Path, frame_count: int,

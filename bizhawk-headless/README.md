@@ -741,7 +741,7 @@ program change (IPX `RunLevel`, `src/CD Initial Program/IPX.asm:549-591`).
 The manifest describes where comparisons are present. It carries no gap
 lag census or destination save fields. The run-root
 `hardware_timing.jsonl.gz` records one `scd_stage_load` completion for each
-destination, in absolute zero-based BK2 rows. The existing stage V-INT observer
+disc program load, in absolute zero-based BK2 rows. The existing stage V-INT observer
 qualifies the first destination interrupt by observing routine $08, the
 `Level_MainLoop` VSync (Level/Main.asm:333–335). The recorder rejects a
 destination whose first represented row lacks that interrupt. The fingerprint
@@ -749,8 +749,25 @@ uses the destination MMD's ISO extent and byte length, with `RunMMD` as the
 operation variant. Standalone stage captures and the run's initial bootstrap
 continue to use the existing initial-state contract.
 
-Special-stage excursions, resets, boss-to-round progression, title,
-demos and endings are outside this capture mode. Keep all derived CD
+A campaign giant-ring excursion adds two members, `special_stage` with
+`scd_special_stage` and `special_stage_results` with `scd_special_results`.
+They share the entering `special_stage_index`. The recorder observes
+`Start` and `Results` at their first serviced fade-in V-INTs
+(Special Stage/Main.asm:162–166,348–353). It closes the results span on
+`.Done`'s handoff to the exit fade (Main.asm:393–402). Both profiles store
+one CSV row per physical BK2 frame in the represented span. The input column
+uses the full Genesis pad byte. The gameplay rows sample SPSS Sonic state and
+the timer fraction. Results rows sample SPMM's tally and the campaign's Time
+Stones and next special-stage ID. The next level's metadata observes the Time
+Stones again on its first comparable row.
+
+The `giant_ring` edge uses the disc identity of `SPMM__.MMD` in the
+same RunMMD readiness stream. `special_results` runs inside SPMM and has
+no load edge. `stage_exit` records the next level's ordinary RunMMD edge.
+Results exit and both entry loads retain their physical BK2 gaps.
+
+Resets, boss-to-round progression, title, demos and endings are outside
+this capture mode. Keep all derived CD
 payloads in private scratch pending approval of the exact bytes.
 
 ## Publishing a canonical fixture

@@ -454,19 +454,36 @@ def _accepted_stage_readiness_case() -> Case:
          "zone_id": 1, "act": index + 1, "stage_file": stage}
         for index, stage in enumerate(("R11A", "R12A"))
     ]
-    transitions = [{"from_segment": 0, "to_segment": 1, "entry_kind": "level_advance",
-                    "mode_change_bk2_frame": 6}]
+    first, last = segments
+    last["bk2_frame_offset"] = 35
+    special = {"dir": "special", "kind": "special_stage", "trace_profile": "scd_special_stage",
+               "bk2_frame_offset": 15, "trace_frame_count": 1, "special_stage_index": 0}
+    results = {**special, "dir": "results", "kind": "special_stage_results",
+               "trace_profile": "scd_special_results", "bk2_frame_offset": 25}
+    transitions = [
+        {"from_segment": index, "to_segment": index + 1, "entry_kind": kind,
+         "mode_change_bk2_frame": first["bk2_frame_offset"] + 1 + index * 10}
+        for index, kind in enumerate(("giant_ring", "special_results", "stage_exit"))
+    ]
     manifest = {"trace_schema": 5, "game": "scd", "run_id": "synthetic-cd-stage-load",
                 "source_bk2": "synthetic-input.bk2", "recorder": "native-bizhawk-headless",
                 "recorder_version": "3.0", "dynamic_art_gap_transitions": [],
-                "segments": segments, "transitions": transitions}
+                "segments": [first, special, results, last], "transitions": transitions}
     files = _run_files(manifest, ("seg0", "seg1"))
     for segment in segments:
         files[segment["dir"] + "/metadata.json"] = _metadata("scd", "scd_stage")
-    edge = _timing(15, "stage_load_entry", "scd_stage_load", 0, FINGERPRINT_A)
-    files["hardware_timing.jsonl.gz"] = _gzip(_timing_bytes(edge))
+    for member, columns in ((special, "x,y,z,x_speed,y_speed,routine,flags,animation,mapping_frame,timer_fraction"),
+                            (results, "score,lives,ring_bonus,time_bonus,extra_lives,time_stones,next_special_stage,complete")):
+        header = "frame,input," + columns
+        files[member["dir"] + "/metadata.json"] = _metadata("scd", member["trace_profile"])
+        files[member["dir"] + "/physics.csv"] = _csv(header, ",".join("0" for _ in header.split(",")))
+    events = [_timing(raw, "stage_load_entry", "scd_stage_load", index, fingerprint)
+              for index, (raw, fingerprint) in enumerate(((15, FINGERPRINT_A), (35, FINGERPRINT_B)))]
+    # The two-edge synthetic vector is plain so the pack is byte-identical
+    # across zlib versions. Real capture still publishes deterministic gzip.
+    files["hardware_timing.jsonl"] = _timing_bytes(*events)
     return Case("accept-cd-entry", ("hardware-kind",), STAGE_READINESS_CONSUMER, files,
-                {"edges": [{key: value for key, value in edge.items() if key != "event"}]})
+                {"edges": [{key: value for key, value in edge.items() if key != "event"} for edge in events]})
 
 
 def _reject_width_case(identifier: str, rule: str, game: str, profile: str,
@@ -567,7 +584,10 @@ def _reject_gzip_malformed_case() -> Case:
 def _reject_gzip_nondeterministic_case() -> Case:
     materialization = {"source": "gzip_payload.json", "target": "physics.csv.gz",
                        "encoding": "base64"}
+    # The decompression case exercises the complete metadata mapping. Keep
+    # this negative storage case focused on whether its CSV remains readable.
     semantics = _ordinary_semantics(compressed=False, aux_events=[], timing_events=[])
+    del semantics["metadata"]
     return Case(
         "reject-gzip-nondeterministic", ("deterministic-gzip",), LEVEL_CONSUMER,
         {"metadata.json": _metadata("s2", "complete_run"),
@@ -792,8 +812,13 @@ def _scd_semantics() -> dict[str, Any]:
         compressed=False,
         aux_events=[{"frame": 0, "event": "state_snapshot", "tag": "scd", "value": 9}],
         timing_events=[])
-    semantics["metadata"] = _metadata_semantics("scd", "scd_stage")
+    semantics["metadata"] = _scd_level_metadata(_metadata_semantics("scd", "scd_stage"))
     return semantics
+
+
+def _scd_level_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    # The ordinary fixture already asserts all shared metadata mappings.
+    return {key: metadata[key] for key in ("game", "trace_profile", "trace_schema", "trace_frame_count")}
 
 
 def _gzip_semantics() -> dict[str, Any]:
@@ -866,7 +891,7 @@ def _normalize_case(root: Path, consumer_entry: str) -> dict[str, Any]:
 
     metadata = _read_json(root / "metadata.json")
     normalized_metadata = (
-        _normalize_metadata(metadata)
+        _scd_level_metadata(metadata) if metadata["game"] == "scd" else _normalize_metadata(metadata)
         if consumer_entry == LEVEL_CONSUMER else
         {key: metadata[key] for key in (
             "game", "trace_profile", "trace_schema", "trace_frame_count")}

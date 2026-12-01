@@ -29,6 +29,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
         public static void Register(ICollection<TestMain.TestCase> tests)
         {
             tests.Add(new TestMain.TestCase("ScdRunCapture records adjacent stage spans and re-arms V-INT", RecordsStageRun));
+            tests.Add(new TestMain.TestCase("ScdRunCapture observes a special stage, results, and returning level", RecordsSpecialRun));
             tests.Add(new TestMain.TestCase("ScdTraceCsvWriter reads the Sonic CD stage globals", RowReadsCdGlobals));
             tests.Add(new TestMain.TestCase("ScdTraceMetadataWriter names disc stage files", NamesStageFiles));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner arms after LevelStart and stops when it re-enters", ArmsAndStops));
@@ -87,6 +88,73 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 AssertEx.Equal("{\"event\":\"vint_not_serviced\",\"raw_frame\":1}\n",
                     File.ReadAllText(Path.Combine(output, "000-R11A", ScdVIntServiceObserver.FileName)));
                 AssertEx.Equal("", File.ReadAllText(Path.Combine(output, "001-R12A", ScdVIntServiceObserver.FileName)));
+            }
+            finally
+            {
+                Directory.Delete(output, true);
+            }
+        }
+
+        private static void RecordsSpecialRun()
+        {
+            var wordRam = new FakeWordRam();
+            var host = new FakeS1Host((h, frame) =>
+            {
+                bool level = frame <= 3 || frame >= 12;
+                h.Ram[ScdRam.LevelStarted] = (byte)(level ? 1 : 0);
+                h.Ram[ScdRam.PlayerBase] = (byte)(level ? 1 : 0);
+                h.Ram[ScdRam.TimeZone] = 1;
+                h.Ram[ScdRam.Act] = (byte)(frame >= 12 ? 1 : 0);
+                h.SetU16(ScdRam.LevelFrames, (ushort)(frame >= 12 ? frame - 12 : frame - 1));
+                h.Ram[ScdRam.SpecialStage] = (byte)(frame == 3 ? 1 : 0);
+                h.Ram[0x0F20] = (byte)(frame >= 9 ? 1 : 0);
+                if (level)
+                {
+                    InstallVector(h);
+                    h.Ram[ScdRam.VIntRoutine] = 8;
+                    Enter(h, 1);
+                    return;
+                }
+                h.SetU32(ScdVIntServiceObserver.Level6TargetRam, 0xFF2A50);
+                h.SetU32(0x2A50, 0x48E7FFFE);
+                h.SetU32(0x2132, 0x61002004);
+                h.SetU32(0x23F0, 0x61001D46);
+                h.SetU32(0x24A8, 0x61001A72);
+                h.Ram[0x0F00] = 1;
+                if (frame == 5)
+                {
+                    h.FireExecuteCallback(0xFF2132);
+                    h.FireExecuteCallback(0xFF2A50);
+                }
+                if (frame == 7) h.SetU16(0xFA40, 6);
+                if (frame == 9)
+                {
+                    h.SetU16(0xFA40, 5);
+                    h.FireExecuteCallback(0xFF23F0);
+                    h.FireExecuteCallback(0xFF2A50);
+                }
+                if (frame == 10) h.FireExecuteCallback(0xFF24A8);
+            });
+            const string fingerprint = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            string output = TestScratch.CreateRootPath("scd-special-run");
+            Directory.CreateDirectory(output);
+            try
+            {
+                WithMovie(14, movie =>
+                    ScdRunCapture.Capture(movie, host, wordRam, Inputs(), "2026-12-01", output, "test", false,
+                        new Dictionary<string, string> { ["SPMM"] = fingerprint, ["R12A"] = fingerprint }));
+                var manifest = JObject.Parse(File.ReadAllText(Path.Combine(output, "run_manifest.json")));
+                var segments = (JArray)manifest["segments"];
+                AssertEx.Equal("level,special_stage,special_stage_results,level",
+                    string.Join(",", segments.Select(s => (string)s["kind"])));
+                AssertEx.Equal("1,4,8,12", string.Join(",", segments.Select(s => (int)s["bk2_frame_offset"])));
+                AssertEx.Equal("2,2,2,2", string.Join(",", segments.Select(s => (int)s["trace_frame_count"])));
+                AssertEx.Equal("giant_ring,special_results,stage_exit",
+                    string.Join(",", manifest["transitions"].Select(t => (string)t["entry_kind"])));
+                var edges = File.ReadLines(Path.Combine(output, ScdStageReadiness.FileName)).Select(JObject.Parse);
+                AssertEx.Equal("4,12", string.Join(",", edges.Select(e => (int)e["raw_frame"])));
+                var returned = JObject.Parse(File.ReadAllText(Path.Combine(output, "003-R12A", "metadata.json")));
+                AssertEx.Equal(1, (int)returned["time_stones"]);
             }
             finally
             {
@@ -417,7 +485,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
         }
 
         /// <summary>2M Word RAM holding a stage program header, JmpTo_VInt and VInterrupt's prologue.</summary>
-        private sealed class FakeWordRam : IScdWordRamReader
+        private sealed class FakeWordRam : IScdWordRamReader, IScdProgramRamReader
         {
             internal readonly byte[] Bytes = new byte[ScdVIntServiceObserver.WordRam2MSize];
 
@@ -432,6 +500,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
             /// <summary>The MMD header is the first 256 bytes.</summary>
             internal byte[] Header { get { return Bytes; } }
+
+            public byte ReadProgramRamByte(int offset) => 0;
 
             public byte ReadWordRam2MByte(int offset)
             {

@@ -356,15 +356,19 @@ class V5ConformanceContractTests(unittest.TestCase):
         from traces.validate_trace_v5 import Validation
         accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"
         manifest = json.loads((accepted / "run_manifest.json").read_text())
-        edge = json.loads(gzip.decompress((accepted / "hardware_timing.jsonl.gz").read_bytes()))
+        edge, returning = map(json.loads, (accepted / "hardware_timing.jsonl").read_text().splitlines())
+        results_edge = {**edge, "ordinal": 1, "raw_frame": 25}
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             path = root / "hardware_timing.jsonl"
             for events, message in (
-                ([{**edge, "raw_frame": 5}], "stage readiness outside its load phase at ordinal 0"),
-                ([{**edge, "ordinal": 1}], "stage readiness outside its load phase at ordinal 0"),
-                ([{**edge, "boundary": "vint_service"}], "matching CD run-root stage_load_entry"),
+                ([{**edge, "raw_frame": 5}, returning], "stage readiness outside its load phase at ordinal 0"),
+                ([edge, {**returning, "ordinal": 2}], "stage readiness outside its load phase at ordinal 1"),
+                ([{**edge, "boundary": "vint_service"}, returning], "matching CD run-root stage_load_entry"),
                 ([edge, {**edge, "raw_frame": 14, "ordinal": 1}], "events must use canonical ordering"),
+                ([edge, results_edge, {**returning, "ordinal": 2}],
+                 "expected one stage readiness edge for each run transition"),
+                ([edge, results_edge], "stage readiness outside its load phase at ordinal 1"),
                 ([], "expected one stage readiness edge for each run transition"),
             ):
                 with self.subTest(events=events):
@@ -373,6 +377,17 @@ class V5ConformanceContractTests(unittest.TestCase):
                     validator.validate_run_stage_readiness(path, manifest)
                     self.assertEqual(1, len(validator.errors))
                     self.assertIn(message, validator.errors[0])
+
+    def test_cd_special_results_reject_foreign_stage_identity(self):
+        from traces.validate_trace_v5 import Validation
+        accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"
+        manifest = json.loads((accepted / "run_manifest.json").read_text())
+        manifest["segments"][2]["special_stage_index"] = 1
+        path = accepted / "hardware_timing.jsonl"
+        validator = Validation(accepted)
+        validator.validate_run_stage_readiness(path, manifest)
+        self.assertEqual(1, len(validator.errors))
+        self.assertIn("special results must retain the entering stage identity", validator.errors[0])
 
     def assert_fault_is_present(self, case: dict[str, object]) -> None:
         root = COMMITTED_PACK / str(case["root"])
