@@ -17,6 +17,8 @@ namespace OpenGGF.BizHawk.Headless
         // USA SPMM__.MMD relocates to $FF2000. The two bsr.w VSync sites follow
         // PrepFadeFromWhite in Start and Results (src/Special Stage/Main.asm:162-166, 348-352).
         private const uint StageFirstVSync = 0xFF2132;
+        private const uint ResultsWhiteout = 0xFF2310;
+        private const uint ResultsSetupBegin = 0xFF233A;
         private const uint ResultsFirstVSync = 0xFF23F0;
         private const uint ResultsExitFade = 0xFF24A8;
         private const uint VInterrupt = 0xFF2A50;
@@ -32,6 +34,8 @@ namespace OpenGGF.BizHawk.Headless
 
         private readonly IDisposable stageStart;
         private readonly IDisposable resultsStart;
+        private readonly IDisposable whiteout;
+        private readonly IDisposable setupBegin;
         private readonly IDisposable resultsExit;
         private readonly IDisposable vint;
         private readonly IDisposable lag;
@@ -46,6 +50,12 @@ namespace OpenGGF.BizHawk.Headless
         private bool armed;
         private bool exit;
         private bool resultsSetup;
+        private bool setupActive;
+        private bool setupLag;
+        private bool setupEnd;
+        private bool expectResultsService;
+        private bool whiteoutActive;
+        private int whiteoutVSyncs;
         private Program current;
 
         internal enum Program { None, Stage, Results }
@@ -65,11 +75,38 @@ namespace OpenGGF.BizHawk.Headless
                     fadeVSyncs = 0;
                 }
             });
+            whiteout = host.RegisterExecuteCallback(ResultsWhiteout, () =>
+            {
+                if (current == Program.Stage && IsSpecialProgram()
+                    && S1Ram.U32(host, (int)(ResultsWhiteout & 0xFFFF)) == 0x61001C0A)
+                {
+                    whiteoutActive = true;
+                    whiteoutVSyncs = 0;
+                }
+            });
+            // Immediately after Results' SPSS completion poll (Main.asm:298-305).
+            setupBegin = host.RegisterExecuteCallback(ResultsSetupBegin, () =>
+            {
+                if (current == Program.Stage && IsSpecialProgram()
+                    && S1Ram.U32(host, (int)(ResultsSetupBegin & 0xFFFF)) == 0x700013C0)
+                {
+                    if (!whiteoutActive || whiteoutVSyncs != 3 * 8)
+                        throw new InvalidDataException("Unqualified SPMM results whiteout.");
+                    whiteoutActive = false;
+                    setupActive = true;
+                }
+            });
             resultsStart = host.RegisterExecuteCallback(ResultsFirstVSync, () =>
             {
                 if (current == Program.Stage && IsSpecialProgram()
                     && S1Ram.U32(host, (int)(ResultsFirstVSync & 0xFFFF)) == 0x61001D46)
+                {
+                    if (!setupActive || S1Ram.U16(host, VIntRoutine) != 5)
+                        throw new InvalidDataException("Unqualified SPMM results setup end.");
+                    setupEnd = true;
+                    setupActive = false;
                     pending = Program.Results;
+                }
             });
             resultsExit = host.RegisterExecuteCallback(ResultsExitFade, () =>
             {
@@ -79,9 +116,16 @@ namespace OpenGGF.BizHawk.Headless
             });
             lag = host.RegisterExecuteCallback(VIntLag, () =>
             {
-                if (entryFade && current == Program.Stage && IsSpecialProgram()
-                    && S1Ram.U32(host, (int)(VIntLag & 0xFFFF)) == 0x0CB8FFFF)
-                    lagOnRow = true;
+                if (!IsSpecialProgram() || S1Ram.U32(host, (int)(VIntLag & 0xFFFF)) != 0x0CB8FFFF)
+                    return;
+                if (entryFade && current == Program.Stage) lagOnRow = true;
+                if (setupActive)
+                {
+                    int routine = S1Ram.U16(host, VIntRoutine);
+                    if (setupLag || (routine != 5 && routine != 6))
+                        throw new InvalidDataException("Unqualified SPMM results setup lag.");
+                    setupLag = true;
+                }
             });
             fadeReturn = host.RegisterExecuteCallback(StageFadeReturned, () =>
             {
@@ -95,6 +139,9 @@ namespace OpenGGF.BizHawk.Headless
                 if (!IsSpecialProgram()) return;
                 bool waiting = (S1Ram.U8(host, 0x0F00) & 1) != 0;
                 int routine = S1Ram.U16(host, VIntRoutine);
+                if (whiteoutActive && waiting && routine == 6) whiteoutVSyncs++;
+                if (setupActive && waiting)
+                    throw new InvalidDataException("Ordinary VSync before SPMM results setup ended.");
                 if (entryFade)
                 {
                     fadeInterruptsOnRow++;
@@ -113,8 +160,15 @@ namespace OpenGGF.BizHawk.Headless
 
         internal void Arm() => armed = true;
 
-        internal Program CloseRow(IGpgxHost host, out bool finished, out FadeTiming timing)
+        internal Program CloseRow(IGpgxHost host, out bool finished, out FadeTiming timing,
+            out bool resultsSetupLag, out bool resultsSetupEnd)
         {
+            if (expectResultsService && current != Program.Results || setupEnd && current == Program.Results)
+                throw new InvalidDataException("SPMM results setup did not lead to its first ordinary VSync.");
+            expectResultsService = setupEnd && current != Program.Results;
+            resultsSetupLag = setupLag;
+            resultsSetupEnd = setupEnd;
+            setupLag = setupEnd = false;
             timing = FadeTiming.None;
             if (entryFade && current == Program.Stage)
             {
@@ -158,6 +212,8 @@ namespace OpenGGF.BizHawk.Headless
             lag.Dispose();
             resultsExit.Dispose();
             resultsStart.Dispose();
+            setupBegin.Dispose();
+            whiteout.Dispose();
             stageStart.Dispose();
         }
     }

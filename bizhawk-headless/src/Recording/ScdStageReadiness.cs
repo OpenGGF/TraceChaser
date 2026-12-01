@@ -58,6 +58,15 @@ namespace OpenGGF.BizHawk.Headless
             }
         }
 
+        internal static string ResultsSetupFingerprint(string programFingerprint)
+        {
+            using (var sha = SHA256.Create())
+            {
+                var bytes = Encoding.UTF8.GetBytes("SPMM Results Setup\n" + programFingerprint);
+                return "sha256:" + BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-", "").ToLowerInvariant();
+            }
+        }
+
         private static byte[] ReadSector(BinaryReader track, int sector)
         {
             track.BaseStream.Position = 2352L * sector + 16;

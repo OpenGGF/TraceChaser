@@ -100,14 +100,14 @@ namespace OpenGGF.BizHawk.Headless.Tests
             var wordRam = new FakeWordRam();
             var host = new FakeS1Host((h, frame) =>
             {
-                bool level = frame <= 3 || frame >= 37;
+                bool level = frame <= 3 || frame >= 62;
                 h.Ram[ScdRam.LevelStarted] = (byte)(level ? 1 : 0);
                 h.Ram[ScdRam.PlayerBase] = (byte)(level ? 1 : 0);
                 h.Ram[ScdRam.TimeZone] = 1;
-                h.Ram[ScdRam.Act] = (byte)(frame >= 37 ? 1 : 0);
-                h.SetU16(ScdRam.LevelFrames, (ushort)(frame >= 37 ? frame - 37 : frame - 1));
+                h.Ram[ScdRam.Act] = (byte)(frame >= 62 ? 1 : 0);
+                h.SetU16(ScdRam.LevelFrames, (ushort)(frame >= 62 ? frame - 62 : frame - 1));
                 h.Ram[ScdRam.SpecialStage] = (byte)(frame == 3 ? 1 : 0);
-                h.Ram[0x0F20] = (byte)(frame >= 34 ? 1 : 0);
+                h.Ram[0x0F20] = (byte)(frame >= 59 ? 1 : 0);
                 if (level)
                 {
                     InstallVector(h);
@@ -118,6 +118,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 h.SetU32(ScdVIntServiceObserver.Level6TargetRam, 0xFF2A50);
                 h.SetU32(0x2A50, 0x48E7FFFE);
                 h.SetU32(0x2132, 0x61002004);
+                h.SetU32(0x2310, 0x61001C0A);
+                h.SetU32(0x233A, 0x700013C0);
                 h.SetU32(0x23F0, 0x61001D46);
                 h.SetU32(0x24A8, 0x61001A72);
                 h.SetU32(0x2148, 0x61001E52);
@@ -134,37 +136,61 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     if (lag) h.FireExecuteCallback(0xFF2C0C);
                     if (frame == 30) h.FireExecuteCallback(0xFF214C);
                 }
-                if (frame == 32) h.SetU16(0xFA40, 6);
-                if (frame == 34)
+                if (frame == 32)
                 {
-                    h.SetU16(0xFA40, 5);
-                    h.FireExecuteCallback(0xFF23F0);
-                    h.FireExecuteCallback(0xFF2A50);
+                    h.SetU16(0xFA40, 6);
+                    h.FireExecuteCallback(0xFF2310);
                 }
-                if (frame == 35) h.FireExecuteCallback(0xFF24A8);
+                if (frame >= 33 && frame <= 56)
+                {
+                    h.FireExecuteCallback(0xFF2A50);
+                    if (frame == 56) h.FireExecuteCallback(0xFF233A);
+                }
+                if (frame == 57 || frame == 58)
+                {
+                    if (frame == 58) h.SetU16(0xFA40, 5);
+                    h.Ram[0x0F00] = 0;
+                    h.FireExecuteCallback(0xFF2A50);
+                    h.FireExecuteCallback(0xFF2C0C);
+                    if (frame == 58) h.FireExecuteCallback(0xFF23F0);
+                }
+                if (frame == 59) h.FireExecuteCallback(0xFF2A50);
+                if (frame == 60) h.FireExecuteCallback(0xFF24A8);
             });
             const string fingerprint = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
             string output = TestScratch.CreateRootPath("scd-special-run");
             Directory.CreateDirectory(output);
             try
             {
-                WithMovie(39, movie =>
+                WithMovie(64, movie =>
                     ScdRunCapture.Capture(movie, host, wordRam, Inputs(), "2026-12-01", output, "test", false,
                         new Dictionary<string, string> { ["SPMM"] = fingerprint, ["R12A"] = fingerprint }));
                 var manifest = JObject.Parse(File.ReadAllText(Path.Combine(output, "run_manifest.json")));
                 var segments = (JArray)manifest["segments"];
                 AssertEx.Equal("level,special_stage,special_stage_results,level",
                     string.Join(",", segments.Select(s => (string)s["kind"])));
-                AssertEx.Equal("1,4,33,37", string.Join(",", segments.Select(s => (int)s["bk2_frame_offset"])));
+                AssertEx.Equal("1,4,58,62", string.Join(",", segments.Select(s => (int)s["bk2_frame_offset"])));
                 AssertEx.Equal("2,27,2,2", string.Join(",", segments.Select(s => (int)s["trace_frame_count"])));
                 AssertEx.Equal("giant_ring,special_results,stage_exit",
                     string.Join(",", manifest["transitions"].Select(t => (string)t["entry_kind"])));
                 var edges = File.ReadLines(Path.Combine(output, ScdStageReadiness.FileName)).Select(JObject.Parse);
-                AssertEx.Equal("4,37", string.Join(",", edges.Select(e => (int)e["raw_frame"])));
+                AssertEx.Equal("4,62", string.Join(",", edges.Select(e => (int)e["raw_frame"])));
                 var timing = File.ReadAllLines(Path.Combine(output, "001-special", "special_stage_fade_timing.jsonl"));
                 AssertEx.Equal(2, timing.Length);
                 AssertEx.Equal("{\"event\":\"special_stage_fade_lag\",\"raw_frame\":1,\"handler\":\"vint_lag\"}", timing[0]);
                 AssertEx.Equal("{\"event\":\"special_stage_fade_end\",\"raw_frame\":25,\"handler\":\"vint_copy_stage1_1\"}", timing[1]);
+                var setup = File.ReadAllLines(Path.Combine(output, "special_results_setup_timing.jsonl"))
+                    .Select(JObject.Parse).ToArray();
+                AssertEx.Equal("56,57,57", string.Join(",", setup.Select(e => (int)e["raw_frame"])));
+                AssertEx.Equal("results_setup_lag,results_setup_lag,results_setup_end",
+                    string.Join(",", setup.Select(e => (string)e["event"])));
+                AssertEx.Equal("vint_lag,vint_lag,vint_results", string.Join(",", setup.Select(e => (string)e["handler"])));
+                foreach (var row in setup)
+                {
+                    AssertEx.Equal(0, (int)row["setup_ordinal"]);
+                    AssertEx.Equal("sha256:0ca32e9000e58412126e3748c6f21401676347185662546146905780d458e1a7",
+                        (string)row["submission_fingerprint"]);
+                }
                 var returned = JObject.Parse(File.ReadAllText(Path.Combine(output, "003-R12A", "metadata.json")));
                 AssertEx.Equal(1, (int)returned["time_stones"]);
             }
