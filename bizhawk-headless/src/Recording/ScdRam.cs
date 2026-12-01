@@ -36,6 +36,7 @@ namespace OpenGGF.BizHawk.Headless
         public const int TimeWarp = 0x1521;          // u8 timeWarp (V:76)
         public const int TimeZone = 0x152E;          // u8 timeZone (V:83); 0 past, 1 present, 2 future; bit 7 = warp
         public const int GoodFuture = 0x156A;        // u8 goodFuture (V:119)
+        public const int SpecialStage = 0x156E;     // u8 specialStage (V:123); IPX RunLevel checks before advance
         public const int DemoMode = 0x1580;          // u16 demoMode (V:134)
         public const int DebugMode = 0x1906;         // u16 debugMode (V:153)
         public const int LevelVIntCounter = 0x190A;  // u32 levelVIntCounter (V:155); +1 every V-INT incl. lag (M:712)

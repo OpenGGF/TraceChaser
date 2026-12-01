@@ -719,6 +719,32 @@ frames: the title reads the pad only on non-lag V-INTs, so a one-frame tap can
 be missed. In the menu, holding Up or Down moves one entry every 8 loops, and
 Up wraps from the first entry to the last.
 
+### Sonic CD stage-to-stage movies
+
+Use `--scd-run` in place of `--scd-trace` with the same explicit USA
+CUE, BIOS, movie, output and repository-root arguments. The movie must be
+power-on, cross a supported boundary and end inside a stage. The recorder
+advances one native core in movie order. It arms each segment just before
+`Level_MainLoop` iteration 1 and records every physical BK2 row that still
+belongs to the stage, including observed lag and lost V-INTs. Each new stage
+re-resolves the installed V-INT entry using the existing stage observer.
+
+The V5 manifest's `level` members use `scd_stage`, the disc `stage_file`
+and the half-open span beginning at `bk2_frame_offset` with
+`trace_frame_count` rows. A transition's `mode_change_bk2_frame` is the
+first BK2 row outside the outgoing segment. The interval from that row
+up to the next segment's offset is an unrepresented transition gap.
+`level_advance` identifies the next act in the same round.
+`time_warp` identifies a new period of the same act, using the
+`timeZone` warp bit observed before the source exits and the intervening
+program change (IPX `RunLevel`, `src/CD Initial Program/IPX.asm:549-591`).
+The manifest describes where observations are present. It carries no gap
+lag census, hardware readiness, or destination save fields.
+
+Special-stage excursions, resets, boss-to-round progression, title,
+demos and endings are outside this capture mode. Keep all derived CD
+payloads in private scratch pending approval of the exact bytes.
+
 ## Publishing a canonical fixture
 
 1. Establish the native recorder's correctness from named ROM/disassembly
