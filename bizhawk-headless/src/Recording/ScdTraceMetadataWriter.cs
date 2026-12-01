@@ -25,6 +25,7 @@ namespace OpenGGF.BizHawk.Headless
         public string BiosSha1;
         public string MovieName;
         public string MovieSha256;
+        public string MovieSaveRamSha256;
     }
 
     /// <summary>
@@ -122,6 +123,8 @@ namespace OpenGGF.BizHawk.Headless
             json.Append("  \"source_bk2\": \"").Append(RunManifestWriter.JsonEscape(inputs.MovieName))
                 .Append("\",\n");
             json.Append("  \"source_bk2_sha256\": \"").Append(inputs.MovieSha256).Append("\",\n");
+            if (inputs.MovieSaveRamSha256 != null)
+                json.Append("  \"source_bk2_saveram_sha256\": \"").Append(inputs.MovieSaveRamSha256).Append("\",\n");
             json.Append("  \"rom_checksum\": \"\",\n");
             json.Append("  \"notes\": \"Row N is sampled after BK2 row bk2_frame_offset+N is applied and one hardware frame completes; lag_counter is a placeholder, per-row lag is the lag_state aux event.\"\n");
             json.Append("}\n");

@@ -60,6 +60,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "Bk2Reader rejects savestate and SaveRAM starts",
                 RejectsSavestateAndSaveRamStarts));
             tests.Add(new TestMain.TestCase(
+                "Bk2Reader confines SaveRAM starts to CD runs",
+                AcceptsOnlyDeclaredCdRunSaveRam));
+            tests.Add(new TestMain.TestCase(
                 "Bk2Reader accepts explicit false power-on header flags",
                 AcceptsExplicitFalsePowerOnFlags));
             tests.Add(new TestMain.TestCase(
@@ -474,6 +477,30 @@ namespace OpenGGF.BizHawk.Headless.Tests
             AssertHeaderInvalid(
                 header + "StartsFromSaveRam True\r\n",
                 "StartsFromSaveRam");
+        }
+
+        private static void AcceptsOnlyDeclaredCdRunSaveRam()
+        {
+            string directory = CreateTempDirectory();
+            string path = Path.Combine(directory, "cd-save.bk2");
+            try
+            {
+                var entries = Entries(Fixture("ghz1-header.txt") + "StartsFromSaveRam True\r\n",
+                    Fixture("ghz1-sync-settings.json"), Fixture("ghz1-input-prefix.txt"));
+                WriteMovie(path, entries);
+                AssertEx.Throws<InvalidDataException>(() => Bk2Reader.ReadCdRun(path), "MovieSaveRam.bin");
+                entries.Add(new ArchiveEntry("MovieSaveRam.bin", new string('\0', 0x82000)));
+                WriteMovie(path, entries);
+                AssertEx.Equal(0x82000, Bk2Reader.ReadCdRun(path).CdRunSaveRam.Length);
+                AssertEx.Throws<InvalidDataException>(() => Bk2Reader.Read(path), "StartsFromSaveRam");
+                entries.Add(new ArchiveEntry("moviesaveram.bin", new string('\0', 0x82000)));
+                WriteMovie(path, entries);
+                AssertEx.Throws<InvalidDataException>(() => Bk2Reader.ReadCdRun(path), "MovieSaveRam.bin");
+            }
+            finally
+            {
+                Directory.Delete(directory, true);
+            }
         }
 
         private static void AcceptsExplicitFalsePowerOnFlags()

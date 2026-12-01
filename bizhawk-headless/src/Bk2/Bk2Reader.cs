@@ -85,6 +85,12 @@ namespace OpenGGF.BizHawk.Headless
             "P2 Start"
         };
 
+        private const string MovieSaveRamEntry = "MovieSaveRam.bin";
+        internal const int CdExternalBackupBytes = 0x80000;
+        private const int CdGpgxSaveRamBytes = CdExternalBackupBytes + 0x2000;
+
+        internal static Bk2Movie ReadCdRun(string path) => ReadCore(path, null, allowCdSaveRam: true);
+
         public static Bk2Movie Read(string path)
         {
             return ReadCore(path, null);
@@ -118,7 +124,7 @@ namespace OpenGGF.BizHawk.Headless
 
         private static Bk2Movie ReadCore(
             string path,
-            string canonicalMoviePath)
+            string canonicalMoviePath, bool allowCdSaveRam = false)
         {
             if (string.IsNullOrEmpty(path))
             {
@@ -131,6 +137,7 @@ namespace OpenGGF.BizHawk.Headless
             Dictionary<string, string> headers;
             GPGX.GPGXSyncSettings syncSettings;
             int frameCount;
+            byte[] cdRunSaveRam;
             using (FileStream stream = File.OpenRead(fullPath))
             using (var archive = new ZipArchive(
                 stream,
@@ -140,6 +147,7 @@ namespace OpenGGF.BizHawk.Headless
                 Dictionary<string, ZipArchiveEntry> required =
                     GetRequiredEntries(archive);
                 headers = ParseHeader(ReadEntryText(required[HeaderEntryName]));
+                cdRunSaveRam = ReadMovieSaveRam(archive, headers, allowCdSaveRam);
                 syncSettings =
                     ParseSyncSettings(ReadEntryText(required[SyncEntryName]));
                 using (Stream inputStream = required[InputEntryName].Open())
@@ -161,6 +169,7 @@ namespace OpenGGF.BizHawk.Headless
                 GameName = GetHeader(headers, "GameName"),
                 Sha1 = GetHeader(headers, "SHA1"),
                 FrameCount = frameCount,
+                CdRunSaveRam = cdRunSaveRam,
                 SyncSettings = syncSettings
             };
             return movie;
@@ -264,8 +273,41 @@ namespace OpenGGF.BizHawk.Headless
             RequireHeader(headers, "Core", "Genplus-gx");
             RequireHeader(headers, "Platform", "GEN");
             RequirePowerOnHeader(headers, "StartsFromSavestate");
-            RequirePowerOnHeader(headers, "StartsFromSaveRam");
             return headers;
+        }
+
+        private static byte[] ReadMovieSaveRam(ZipArchive archive, IDictionary<string, string> headers,
+            bool allowCdSaveRam)
+        {
+            var members = archive.Entries.Where(entry =>
+                string.Equals(entry.FullName, MovieSaveRamEntry, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (!allowCdSaveRam)
+            {
+                RequirePowerOnHeader(headers, "StartsFromSaveRam");
+                if (members.Count != 0)
+                    throw new InvalidDataException("Embedded SaveRAM is only supported for Sonic CD runs.");
+                return null;
+            }
+
+            if (archive.Entries.Any(entry =>
+                    string.Equals(entry.FullName, "Core.bin", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(entry.FullName, "CoreText.txt", StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("Sonic CD runs cannot start from a savestate.");
+            bool anchored = false;
+            if (headers.TryGetValue("StartsFromSaveRam", out string value) && !bool.TryParse(value, out anchored))
+                throw new InvalidDataException("Invalid StartsFromSaveRam header.");
+            if (!anchored && members.Count == 0) return null;
+            if (!anchored || members.Count != 1 || members[0].Length != CdGpgxSaveRamBytes)
+                throw new InvalidDataException("Sonic CD SaveRAM start needs one GPGX 2.11 MovieSaveRam.bin member.");
+            RequireHeader(headers, "emuVersion", "Version 2.11");
+            using (var stream = members[0].Open())
+            using (var reader = new BinaryReader(stream))
+            {
+                byte[] bytes = reader.ReadBytes(CdGpgxSaveRamBytes);
+                if (bytes.Length != CdGpgxSaveRamBytes || stream.ReadByte() != -1)
+                    throw new InvalidDataException("Unexpected Sonic CD SaveRAM member size.");
+                return bytes;
+            }
         }
 
         private static void RequireHeader(

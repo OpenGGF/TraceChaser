@@ -247,7 +247,13 @@ namespace OpenGGF.BizHawk.Headless
             if (inputs.CueSha256 != UsaCueSha256 || inputs.DataTrackSha256 != UsaDataTrackSha256)
                 throw new InvalidDataException("Disc is not the pinned Sonic CD (USA) image (cue "
                     + inputs.CueSha256 + ", data track " + inputs.DataTrackSha256 + ").");
-            Bk2Movie movie = Bk2Reader.Read(moviePath);
+            Bk2Movie movie = run && !titleRun ? Bk2Reader.ReadCdRun(moviePath) : Bk2Reader.Read(moviePath);
+            if (movie.CdRunSaveRam != null)
+            {
+                using (var sha = SHA256.Create())
+                    inputs.MovieSaveRamSha256 = BitConverter.ToString(sha.ComputeHash(movie.CdRunSaveRam))
+                        .Replace("-", "").ToLowerInvariant();
+            }
 
             string parent = Path.GetDirectoryName(output);
             string staging = Path.Combine(parent, ".scd-trace-" + Guid.NewGuid().ToString("N"));
@@ -261,6 +267,7 @@ namespace OpenGGF.BizHawk.Headless
                 {
                     using (GpgxHost host = GpgxHost.OpenMegaCd(cue, bios, UsaFirmwareId, UsaBiosSha1, movie.SyncSettings))
                     {
+                        host.InstallCdRunSaveRam(movie.CdRunSaveRam);
                         ScdRunCapture.Capture(movie, host, host, inputs, recordingDate, staging,
                             Path.GetFileName(output), compress, ScdStageReadiness.ReadProgramFingerprints(dataTrack), titleRun);
                     }

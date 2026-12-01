@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Security.Cryptography;
 using BizHawk.Emulation.Common;
 using BizHawk.Emulation.Cores;
@@ -20,6 +21,19 @@ namespace OpenGGF.BizHawk.Headless
     /// </summary>
     public sealed partial class GpgxHost : IScdWordRamReader, IScdProgramRamReader
     {
+        internal void InstallCdRunSaveRam(byte[] image)
+        {
+            if (image == null) return;
+            var save = core.ServiceProvider.GetService<ISaveRam>();
+            byte[] empty = save.CloneSaveRam(false);
+            if (image.Length != empty.Length
+                || !image.Take(Bk2Reader.CdExternalBackupBytes).SequenceEqual(empty.Take(Bk2Reader.CdExternalBackupBytes)))
+                throw new InvalidDataException("Sonic CD run SaveRAM contains unsupported external backup data.");
+            save.StoreSaveRam(image);
+            if (!save.CloneSaveRam(false).SequenceEqual(image))
+                throw new InvalidDataException("GPGX did not retain the exact movie SaveRAM.");
+        }
+
         private MemoryDomain wordRam2M;
         private MemoryDomain programRam;
 
