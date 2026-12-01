@@ -479,7 +479,9 @@ def _accepted_stage_readiness_case() -> Case:
         files[member["dir"] + "/physics.csv"] = _csv(header, ",".join("0" for _ in header.split(",")))
     events = [_timing(raw, "stage_load_entry", "scd_stage_load", index, fingerprint)
               for index, (raw, fingerprint) in enumerate(((15, FINGERPRINT_A), (35, FINGERPRINT_B)))]
-    files["hardware_timing.jsonl.gz"] = _gzip(_timing_bytes(*events))
+    # The two-edge synthetic vector is plain so the pack is byte-identical
+    # across zlib versions. Real capture still publishes deterministic gzip.
+    files["hardware_timing.jsonl"] = _timing_bytes(*events)
     return Case("accept-cd-entry", ("hardware-kind",), STAGE_READINESS_CONSUMER, files,
                 {"edges": [{key: value for key, value in edge.items() if key != "event"} for edge in events]})
 

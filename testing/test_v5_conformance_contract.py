@@ -356,8 +356,7 @@ class V5ConformanceContractTests(unittest.TestCase):
         from traces.validate_trace_v5 import Validation
         accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"
         manifest = json.loads((accepted / "run_manifest.json").read_text())
-        edge, returning = map(json.loads, gzip.decompress(
-            (accepted / "hardware_timing.jsonl.gz").read_bytes()).splitlines())
+        edge, returning = map(json.loads, (accepted / "hardware_timing.jsonl").read_text().splitlines())
         results_edge = {**edge, "ordinal": 1, "raw_frame": 25}
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
@@ -384,7 +383,7 @@ class V5ConformanceContractTests(unittest.TestCase):
         accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"
         manifest = json.loads((accepted / "run_manifest.json").read_text())
         manifest["segments"][2]["special_stage_index"] = 1
-        path = accepted / "hardware_timing.jsonl.gz"
+        path = accepted / "hardware_timing.jsonl"
         validator = Validation(accepted)
         validator.validate_run_stage_readiness(path, manifest)
         self.assertEqual(1, len(validator.errors))
