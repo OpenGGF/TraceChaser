@@ -51,6 +51,7 @@ namespace OpenGGF.BizHawk.Headless
         private readonly uint jumpTo;
         private readonly IDisposable hook;
         private int entries;
+        private int levelLoopEntries;
         private bool disposed;
 
         private ScdVIntServiceObserver(IGpgxHost host, uint jumpTo, uint vInterrupt)
@@ -58,7 +59,12 @@ namespace OpenGGF.BizHawk.Headless
             this.host = host;
             this.jumpTo = jumpTo;
             VInterruptAddress = vInterrupt;
-            hook = host.RegisterExecuteCallback(vInterrupt, () => { entries++; });
+            hook = host.RegisterExecuteCallback(vInterrupt, () =>
+            {
+                entries++;
+                if (S1Ram.U8(host, ScdRam.VIntRoutine) == 8)
+                    levelLoopEntries++;
+            });
         }
 
         /// <summary>The resolved <c>VInterrupt</c> address the hook observes.</summary>
@@ -94,7 +100,9 @@ namespace OpenGGF.BizHawk.Headless
         /// Closes the row whose frame just completed: returns its event line when the
         /// frame's VBlank produced no entry, null for one entry, and throws for more.
         /// </summary>
-        public string CloseRow(int row)
+        public string CloseRow(int row) => CloseRow(row, out _);
+
+        internal string CloseRow(int row, out bool levelLoopServiced)
         {
             if (disposed) throw new ObjectDisposedException("ScdVIntServiceObserver");
             uint vector = S1Ram.U32(host, Level6TargetRam);
@@ -102,7 +110,8 @@ namespace OpenGGF.BizHawk.Headless
                 throw new InvalidDataException("The V-INT vector changed to 0x" + vector.ToString("X6")
                     + " during trace row " + row + ".");
             int observed = entries;
-            entries = 0;
+            levelLoopServiced = levelLoopEntries == 1;
+            DiscardFrame();
             if (observed == 1) return null;
             if (observed == 0) return FormatEvent(row);
             throw new InvalidDataException("Trace row " + row + " observed " + observed
@@ -113,6 +122,7 @@ namespace OpenGGF.BizHawk.Headless
         public void DiscardFrame()
         {
             entries = 0;
+            levelLoopEntries = 0;
         }
 
         public static string FormatEvent(int row)

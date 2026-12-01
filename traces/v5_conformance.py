@@ -32,10 +32,11 @@ S3K_SPECIAL_CONSUMER = (
     "com.openggf.game.sonic3k.specialstage.S3kSpecialStageTraceData.load"
 )
 VINT_CONSUMER = "com.openggf.trace.timing.VIntServiceTimingStreamLoader.load"
+STAGE_READINESS_CONSUMER = "com.openggf.trace.timing.HardwareTimingStreamLoader.loadStageEntries"
 RUN_CONSUMER = "com.openggf.trace.TraceRunManifest.load+validate"
 CONSUMER_ENTRIES = frozenset({
     LEVEL_CONSUMER, S1_SPECIAL_CONSUMER, S2_SPECIAL_CONSUMER,
-    S3K_SPECIAL_CONSUMER, RUN_CONSUMER, VINT_CONSUMER,
+    S3K_SPECIAL_CONSUMER, RUN_CONSUMER, VINT_CONSUMER, STAGE_READINESS_CONSUMER,
 })
 FINGERPRINT_A = "sha256:" + "a" * 64
 FINGERPRINT_B = "sha256:" + "b" * 64
@@ -292,6 +293,7 @@ def _cases() -> list[Case]:
         _accepted_run_case(),
     ]
     cases.extend(_scd_vint_cases())
+    cases.append(_accepted_stage_readiness_case())
     cases.extend([
         _reject_metadata_case("reject-schema", "trace_schema", 4,
                               "metadata-envelope",
@@ -443,6 +445,28 @@ def _scd_vint_cases() -> list[Case]:
              fault={"rule": rule, "kind": "timing-value", "event_index": 0,
                     "field": "raw_frame", "value": 2}),
     ]
+
+
+def _accepted_stage_readiness_case() -> Case:
+    segments = [
+        {"dir": f"seg{index}", "kind": "level", "trace_profile": "scd_stage",
+         "bk2_frame_offset": index * 10 + 5, "trace_frame_count": 1,
+         "zone_id": 1, "act": index + 1, "stage_file": stage}
+        for index, stage in enumerate(("R11A", "R12A"))
+    ]
+    transitions = [{"from_segment": 0, "to_segment": 1, "entry_kind": "level_advance",
+                    "mode_change_bk2_frame": 6}]
+    manifest = {"trace_schema": 5, "game": "scd", "run_id": "synthetic-cd-stage-load",
+                "source_bk2": "synthetic-input.bk2", "recorder": "native-bizhawk-headless",
+                "recorder_version": "3.0", "dynamic_art_gap_transitions": [],
+                "segments": segments, "transitions": transitions}
+    files = _run_files(manifest, ("seg0", "seg1"))
+    for segment in segments:
+        files[segment["dir"] + "/metadata.json"] = _metadata("scd", "scd_stage")
+    edge = _timing(15, "stage_load_entry", "scd_stage_load", 0, FINGERPRINT_A)
+    files["hardware_timing.jsonl.gz"] = _gzip(_timing_bytes(edge))
+    return Case("accept-cd-entry", ("hardware-kind",), STAGE_READINESS_CONSUMER, files,
+                {"edges": [{key: value for key, value in edge.items() if key != "event"}]})
 
 
 def _reject_width_case(identifier: str, rule: str, game: str, profile: str,
@@ -828,6 +852,11 @@ def _normalize_case(root: Path, consumer_entry: str) -> dict[str, Any]:
             "dynamic_art_gap_transitions": manifest["dynamic_art_gap_transitions"],
             "member_order": [segment["dir"] for segment in manifest["segments"]],
         }
+
+    if consumer_entry == STAGE_READINESS_CONSUMER:
+        events = _read_jsonl(_single(root, "hardware_timing.jsonl"))
+        return {"edges": [{key: value for key, value in event.items() if key != "event"}
+                          for event in events]}
 
     if consumer_entry == VINT_CONSUMER:
         path = _optional_single(root, VINT_SERVICE_FILE)

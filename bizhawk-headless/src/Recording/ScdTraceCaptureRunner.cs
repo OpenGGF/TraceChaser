@@ -233,10 +233,11 @@ namespace OpenGGF.BizHawk.Headless
             if (Directory.Exists(output) || File.Exists(output) || LinuxPathEntry.IsSymbolicLink(output))
                 throw new IOException("--output must not already exist: " + output);
 
+            string dataTrack = DataTrackPath(cue);
             var inputs = new ScdTraceInputs
             {
                 CueSha256 = Sha256File(cue),
-                DataTrackSha256 = Sha256File(DataTrackPath(cue)),
+                DataTrackSha256 = Sha256File(dataTrack),
                 BiosSha1 = UsaBiosSha1,
                 MovieName = Path.GetFileName(moviePath),
                 MovieSha256 = Sha256File(moviePath)
@@ -259,7 +260,7 @@ namespace OpenGGF.BizHawk.Headless
                     using (GpgxHost host = GpgxHost.OpenMegaCd(cue, bios, UsaFirmwareId, UsaBiosSha1, movie.SyncSettings))
                     {
                         ScdRunCapture.Capture(movie, host, host, inputs, recordingDate, staging,
-                            Path.GetFileName(output), compress);
+                            Path.GetFileName(output), compress, ScdStageReadiness.ReadProgramFingerprints(dataTrack));
                     }
                     Directory.Move(staging, output);
                     stdout.WriteLine("SCD_RUN output=" + output);

@@ -13,10 +13,11 @@ namespace OpenGGF.BizHawk.Headless
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
         internal static void Capture(Bk2Movie movie, IGpgxHost host, IScdWordRamReader wordRam,
-            ScdTraceInputs inputs, string date, string output, string runId, bool compress)
+            ScdTraceInputs inputs, string date, string output, string runId, bool compress, IReadOnlyDictionary<string, string> stagePrograms)
         {
             var segments = new JArray();
             var transitions = new JArray();
+            var readiness = new List<string>();
             SegmentCapture active = null;
             ScdTraceStart previousStage = null;
             string stageHeader = null;
@@ -52,7 +53,15 @@ namespace OpenGGF.BizHawk.Headless
                             int timeZone = S1Ram.U8(host, ScdRam.TimeZone);
                             if ((timeZone & 0x80) != 0) warpPeriod = timeZone & 0x7F;
                             specialStage |= S1Ram.U8(host, ScdRam.SpecialStage) != 0;
-                            active.Sample(input, host);
+                            bool first = active.IsFirstRow;
+                            bool levelLoopServiced = active.Sample(input, host);
+                            if (first && previousStage != null)
+                            {
+                                if (!levelLoopServiced)
+                                    throw new InvalidDataException("Destination entry lacks its first level V-INT at BK2 row " + index);
+                                readiness.Add(ScdStageReadiness.Format(index, readiness.Count,
+                                    stagePrograms[StageFile(active.Start)]));
+                            }
                         }
                         else
                         {
@@ -95,6 +104,14 @@ namespace OpenGGF.BizHawk.Headless
             finally
             {
                 active?.Dispose();
+            }
+            string readinessPath = Path.Combine(output, ScdStageReadiness.FileName);
+            File.WriteAllText(readinessPath, string.Join("\n", readiness) + "\n", Utf8);
+            if (compress)
+            {
+                new TracePayloadCompressor(0).CompressAndVerify(readinessPath,
+                    readinessPath + TracePayloadCompressor.GzipExtension);
+                File.Delete(readinessPath);
             }
             var manifest = new JObject
             {
@@ -173,7 +190,9 @@ namespace OpenGGF.BizHawk.Headless
                 return new StreamWriter(Path.Combine(directory, file), false, Utf8) { NewLine = "\n" };
             }
 
-            internal void Sample(Bk2Frame input, IGpgxHost host)
+            internal bool IsFirstRow => row == 0;
+
+            internal bool Sample(Bk2Frame input, IGpgxHost host)
             {
                 int levelFrames = S1Ram.U16(host, ScdRam.LevelFrames);
                 if (row == 0 ? levelFrames != 1 : levelFrames != previousLevelFrames
@@ -182,7 +201,7 @@ namespace OpenGGF.BizHawk.Headless
                 physics.WriteLine(ScdTraceCsvWriter.FormatRow(row, S1InputMask.FromFrame(input), host));
                 foreach (string line in aux.ProcessFrame(row, host, host.IsLagged, host.LagCount))
                     auxiliary.WriteLine(line);
-                string lost = vint.CloseRow(row);
+                string lost = vint.CloseRow(row, out bool levelLoopServiced);
                 if (lost != null)
                 {
                     if (row == 0 || levelFrames != previousLevelFrames)
@@ -191,6 +210,7 @@ namespace OpenGGF.BizHawk.Headless
                 }
                 previousLevelFrames = levelFrames;
                 row++;
+                return levelLoopServiced;
             }
 
             internal JObject Finish(ScdTraceInputs inputs, string date, bool compress)
