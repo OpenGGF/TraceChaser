@@ -50,6 +50,11 @@ FINGERPRINT = re.compile(r"sha256:[0-9a-f]{64}\Z")
 # produced no observed interrupt entry. Only scd stage traces declare it.
 VINT_SERVICE_FILE = "vint_service_timing.jsonl"
 VINT_SERVICE_FIELDS = frozenset({"event", "raw_frame"})
+FADE_TIMING_FILE = "special_stage_fade_timing.jsonl"
+FADE_TIMING_HANDLERS = {
+    "special_stage_fade_lag": "vint_lag",
+    "special_stage_fade_end": "vint_copy_stage1_1",
+}
 VINT_SERVICE_GAMES = frozenset({"scd"})
 
 
@@ -76,6 +81,10 @@ class Validation:
         manifest_paths = [path for path in files if path.name in {"run_manifest.json", "run_manifest.json.gz"}]
         if not metadata_paths:
             self.reject(self.root, "trace fleet must contain at least one metadata document")
+        fixture_directories = {path.parent for path in metadata_paths}
+        for path in files:
+            if path.name in {FADE_TIMING_FILE, FADE_TIMING_FILE + ".gz"} and path.parent not in fixture_directories:
+                self.reject(path, "fade timing requires special-stage segment metadata")
         for path in metadata_paths:
             self.validate_metadata(path)
         for path in manifest_paths:
@@ -127,6 +136,56 @@ class Validation:
                 self.reject(vint_service, f"{VINT_SERVICE_FILE} is declared only for scd stage traces")
             elif valid_trace_frame_count and physics is not None:
                 self.validate_vint_service(vint_service, physics, trace_frame_count)
+
+        fade_timing = self.single_payload(fixture_directory, FADE_TIMING_FILE, required=False)
+        if fade_timing is not None:
+            if game != "scd" or profile != "scd_special_stage":
+                self.reject(fade_timing, "fade timing is declared only for Sonic CD special-stage members")
+            elif valid_trace_frame_count:
+                self.validate_special_stage_fade(fade_timing, trace_frame_count)
+
+    def validate_special_stage_fade(self, path: Path, frame_count: int) -> None:
+        content = self.read_text(path)
+        if content is None:
+            return
+        if content and (not content.endswith("\n") or "\r" in content):
+            self.reject(path, f"{FADE_TIMING_FILE} must use LF-terminated UTF-8 lines")
+            return
+        previous = 0
+        ended = False
+        for number, line in enumerate(content.splitlines(), start=1):
+            try:
+                name, row = self.parse_special_stage_fade_event(line)
+                if ended or not 0 < row < frame_count or name == "special_stage_fade_end" and row < 24:
+                    raise ValueError("is outside the entry fade")
+                if row <= previous:
+                    raise ValueError("raw_frame must be strictly increasing")
+            except ValueError as error:
+                self.reject(path, f"line {number} {error}")
+                return
+            previous = row
+            ended = name == "special_stage_fade_end"
+        if not ended:
+            self.reject(path, "missing observed fade end")
+
+    @staticmethod
+    def parse_special_stage_fade_event(line: str) -> tuple[str, int]:
+        if not line or line != line.strip():
+            raise ValueError("must be one compact JSON event")
+        try:
+            event = json.loads(line, object_pairs_hook=reject_duplicate_keys)
+        except (json.JSONDecodeError, ValueError) as error:
+            raise ValueError("malformed JSON or duplicate field") from error
+        if not isinstance(event, dict) or set(event) != {"event", "raw_frame", "handler"}:
+            raise ValueError("has unknown or missing field")
+        name, row = event["event"], event["raw_frame"]
+        if not isinstance(name, str) or name not in FADE_TIMING_HANDLERS:
+            raise ValueError("has invalid event")
+        if event["handler"] != FADE_TIMING_HANDLERS[name]:
+            raise ValueError("has invalid handler for its event")
+        if type(row) is not int:
+            raise ValueError("has invalid raw_frame")
+        return name, row
 
     def validate_manifest(self, path: Path) -> None:
         manifest = self.read_json(path)
