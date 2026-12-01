@@ -97,6 +97,38 @@ class ValidateTraceV5Tests(unittest.TestCase):
 
         self.assertNotIn("game must be one of", result.stderr)
 
+    def test_sonic_cd_title_lag_uses_only_interior_physical_rows(self) -> None:
+        title = self.write_fixture("scd", "scd_title", name="title")
+        self.write_fixture("scd", "scd_stage", name="level")
+        segments = [
+            {"dir": "title", "kind": "title_screen", "trace_profile": "scd_title",
+             "bk2_frame_offset": 10, "trace_frame_count": 3},
+            {"dir": "level", "kind": "level", "trace_profile": "scd_stage",
+             "bk2_frame_offset": 20, "trace_frame_count": 1,
+             "zone_id": 0, "act": 1, "stage_file": "R11A"},
+        ]
+        self.write_manifest({"game": "scd", "segments": segments, "source_bk2": "title.bk2",
+                             "transitions": [{"from_segment": 0, "to_segment": 1, "entry_kind": "new_game",
+                                              "mode_change_bk2_frame": 13}]})
+        metadata = json.loads((title / "metadata.json").read_text())
+        metadata.update(bk2_frame_offset=10, trace_frame_count=3, source_bk2="title.bk2")
+        (title / "metadata.json").write_text(json.dumps(metadata))
+        (title / "physics.csv").write_text("frame,vint_counter,vint_routine\n0,1,0\n1,1,-1\n2,2,4\n")
+        (self.root / "hardware_timing.jsonl").write_text(json.dumps({
+            "event": "hardware_work_completed", "raw_frame": 20, "kind": "scd_stage_load",
+            "ordinal": 0, "boundary": "stage_load_entry", "submission_fingerprint": FINGERPRINT}) + "\n")
+        timing = title / "title_lag_timing.jsonl"
+        for row in (1, 0, 2):
+            with self.subTest(row=row):
+                timing.write_text(json.dumps({"event": "title_lag", "raw_frame": row,
+                                               "handler": "vint_lag"}) + "\n")
+                result = self.validate()
+                if row == 1:
+                    self.assertEqual(0, result.returncode, result.stderr)
+                else:
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertIn("line 1 is outside the title lag phase", result.stderr)
+
     def test_rejects_an_unknown_game_in_metadata_and_manifest(self) -> None:
         fixture = self.write_fixture("s4", "complete_run")
         self.write_manifest({"game": "s4"})

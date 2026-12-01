@@ -55,6 +55,7 @@ FADE_TIMING_HANDLERS = {
     "special_stage_fade_lag": "vint_lag",
     "special_stage_fade_end": "vint_copy_stage1_1",
 }
+TITLE_LAG_FILE = "title_lag_timing.jsonl"
 RESULTS_SETUP_FILE = "special_results_setup_timing.jsonl"
 RESULTS_SETUP_HANDLERS = {"results_setup_lag": "vint_lag", "results_setup_end": "vint_results"}
 RESULTS_SETUP_FIELDS = frozenset({"event", "raw_frame", "setup_ordinal", "submission_fingerprint", "handler"})
@@ -87,7 +88,7 @@ class Validation:
         fixture_directories = {path.parent for path in metadata_paths}
         run_directories = {path.parent for path in manifest_paths}
         for path in files:
-            if path.name in {FADE_TIMING_FILE, FADE_TIMING_FILE + ".gz"} and path.parent not in fixture_directories:
+            if path.name in {FADE_TIMING_FILE, FADE_TIMING_FILE + ".gz", TITLE_LAG_FILE, TITLE_LAG_FILE + ".gz"} and path.parent not in fixture_directories:
                 self.reject(path, "fade timing requires special-stage segment metadata")
             if path.name in {RESULTS_SETUP_FILE, RESULTS_SETUP_FILE + ".gz"} and path.parent not in run_directories:
                 self.reject(path, "results setup timing requires a Sonic CD run root")
@@ -129,7 +130,7 @@ class Validation:
         fixture_directory = path.parent
         physics = self.single_payload(fixture_directory, "physics.csv")
         if physics is not None and isinstance(game, str) and isinstance(profile, str):
-            self.validate_rows(physics, SPECIAL_STAGE_WIDTHS.get((game, profile), 42))
+            self.validate_rows(physics, 3 if profile == "scd_title" else SPECIAL_STAGE_WIDTHS.get((game, profile), 42))
         auxiliary = self.single_payload(fixture_directory, "aux_state.jsonl", required=False)
         if auxiliary is not None and self.require_frame_keyed_auxiliary:
             self.validate_auxiliary(auxiliary)
@@ -149,6 +150,48 @@ class Validation:
                 self.reject(fade_timing, "fade timing is declared only for Sonic CD special-stage members")
             elif valid_trace_frame_count:
                 self.validate_special_stage_fade(fade_timing, trace_frame_count)
+
+        title_lag = self.single_payload(fixture_directory, TITLE_LAG_FILE, required=profile == "scd_title")
+        if profile == "scd_title":
+            manifest_path = fixture_directory.parent / "run_manifest.json"
+            manifest = self.read_json(manifest_path) if manifest_path.is_file() else None
+            members = manifest.get("segments") if isinstance(manifest, dict) else None
+            first = members[0] if isinstance(members, list) and members else None
+            if (game != "scd" or not isinstance(first, dict) or first.get("kind") != "title_screen"
+                    or first.get("dir") != fixture_directory.name
+                    or first.get("bk2_frame_offset") != metadata.get("bk2_frame_offset")
+                    or first.get("trace_frame_count") != trace_frame_count
+                    or manifest.get("source_bk2") != metadata.get("source_bk2")):
+                self.reject(path, "scd_title must match the leading Sonic CD title member")
+            if title_lag is not None and valid_trace_frame_count:
+                self.validate_title_lag(title_lag, trace_frame_count)
+        elif title_lag is not None:
+            self.reject(title_lag, "title lag requires a Sonic CD title member")
+
+    def validate_title_lag(self, path: Path, frame_count: int) -> None:
+        content = self.read_text(path)
+        if content is None:
+            return
+        if content and (not content.endswith("\n") or "\r" in content):
+            self.reject(path, f"{TITLE_LAG_FILE} must use LF-terminated UTF-8 lines")
+            return
+        previous = 0
+        for number, line in enumerate(content.splitlines(), start=1):
+            try:
+                event = json.loads(line, object_pairs_hook=reject_duplicate_keys)
+                if (line != line.strip() or not isinstance(event, dict)
+                        or set(event) != {"event", "raw_frame", "handler"}
+                        or event["event"] != "title_lag" or event["handler"] != "vint_lag"):
+                    raise ValueError("has invalid title lag event or handler")
+                row = event["raw_frame"]
+                if type(row) is not int or not 0 < row < frame_count - 1:
+                    raise ValueError("is outside the title lag phase")
+                if row <= previous:
+                    raise ValueError("raw_frame must be strictly increasing")
+            except ValueError as error:
+                self.reject(path, f"line {number} {error}")
+                return
+            previous = row
 
     def validate_special_stage_fade(self, path: Path, frame_count: int) -> None:
         content = self.read_text(path)
@@ -387,9 +430,9 @@ class Validation:
                 or not isinstance(transitions, list) or len(transitions) != len(segments) - 1):
             self.reject(path, "stage readiness requires adjacent stage transitions")
             return
-        profiles = {"level": "scd_stage", "special_stage": "scd_special_stage",
+        profiles = {"level": "scd_stage", "title_screen": "scd_title", "special_stage": "scd_special_stage",
                     "special_stage_results": "scd_special_results"}
-        for seg in segments:
+        for index, seg in enumerate(segments):
             if (not isinstance(seg, dict) or not isinstance(seg.get("kind"), str)
                     or seg["kind"] not in profiles
                     or seg.get("trace_profile") != profiles[seg["kind"]]
@@ -402,15 +445,20 @@ class Validation:
                         or type(seg.get("zone_id")) is not int or type(seg.get("act")) is not int):
                     self.reject(path, "invalid Sonic CD level identity")
                     return
+            elif seg["kind"] == "title_screen":
+                if index != 0 or any(field in seg for field in ("stage_file", "zone_id", "act", "special_stage_index")):
+                    self.reject(path, "invalid Sonic CD title identity")
+                    return
             elif (type(seg.get("special_stage_index")) is not int
                   or not 0 <= seg["special_stage_index"] < 7
                   or any(field in seg for field in ("stage_file", "zone_id", "act"))):
                 self.reject(path, "invalid Sonic CD special program identity")
                 return
-        if segments[0]["kind"] != "level" or segments[-1]["kind"] != "level":
-            self.reject(path, "Sonic CD runs start and end in levels")
+        if segments[0]["kind"] not in ("level", "title_screen") or segments[-1]["kind"] != "level":
+            self.reject(path, "Sonic CD runs start in a level or title and end in a level")
             return
         expected_kinds = {
+            ("title_screen", "level"): ("new_game",),
             ("level", "level"): ("level_advance", "time_warp"),
             ("level", "special_stage"): ("giant_ring",),
             ("special_stage", "special_stage_results"): ("special_results",),
@@ -429,6 +477,9 @@ class Validation:
                                                        "emeralds_before", "emeralds_after", "saved_x_pos",
                                                        "saved_y_pos", "last_star_post_hit", "special_bonus_entry_flag"))):
                 self.reject(path, "stage readiness requires adjacent program transitions")
+                return
+            if edge["entry_kind"] == "new_game" and destination["stage_file"] != "R11A":
+                self.reject(path, "Sonic CD New Game must enter R11A")
                 return
             if edge["entry_kind"] == "special_results":
                 if source["special_stage_index"] != destination["special_stage_index"]:
