@@ -738,8 +738,16 @@ up to the next segment's offset is an unrepresented transition gap.
 `time_warp` identifies a new period of the same act, using the
 `timeZone` warp bit observed before the source exits and the intervening
 program change (IPX `RunLevel`, `src/CD Initial Program/IPX.asm:549-591`).
-The manifest describes where observations are present. It carries no gap
-lag census, hardware readiness, or destination save fields.
+The manifest describes where comparisons are present. It carries no gap
+lag census or destination save fields. The run-root
+`hardware_timing.jsonl.gz` records one `scd_stage_load` completion for each
+destination, in absolute zero-based BK2 rows. The existing stage V-INT observer
+qualifies the first destination interrupt by observing routine $08, the
+`Level_MainLoop` VSync (Level/Main.asm:333–335). The recorder rejects a
+destination whose first represented row lacks that interrupt. The fingerprint
+uses the destination MMD's ISO extent and byte length, with `RunMMD` as the
+operation variant. Standalone stage captures and the run's initial bootstrap
+continue to use the existing initial-state contract.
 
 Special-stage excursions, resets, boss-to-round progression, title,
 demos and endings are outside this capture mode. Keep all derived CD

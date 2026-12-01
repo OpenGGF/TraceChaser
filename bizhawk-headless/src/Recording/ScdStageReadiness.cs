@@ -1,0 +1,107 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
+
+namespace OpenGGF.BizHawk.Headless
+{
+    /// <summary>V5 readiness for the disk-backed program admitted to its first level loop.</summary>
+    internal static class ScdStageReadiness
+    {
+        internal const string FileName = "hardware_timing.jsonl";
+
+        internal static string Format(int rawFrame, int ordinal, string fingerprint)
+        {
+            return new JObject
+            {
+                ["event"] = "hardware_work_completed",
+                ["raw_frame"] = rawFrame,
+                ["boundary"] = "stage_load_entry",
+                ["kind"] = "scd_stage_load",
+                ["ordinal"] = ordinal,
+                ["submission_fingerprint"] = fingerprint
+            }.ToString(Formatting.None);
+        }
+
+        // The verified USA MODE1/2352 track stores the ISO root directory and all MMDs
+        // in track 1. Match the IPX RunMMD file identity, not any sampled gameplay datum.
+        internal static Dictionary<string, string> ReadProgramFingerprints(string dataTrack)
+        {
+            using (var track = new BinaryReader(File.OpenRead(dataTrack)))
+            {
+                byte[] pvd = ReadSector(track, 16);
+                if (pvd[0] != 1 || Encoding.ASCII.GetString(pvd, 1, 5) != "CD001")
+                    throw new InvalidDataException("Expected a primary ISO 9660 volume descriptor.");
+                int root = ReadInt(pvd, 158);
+                int size = ReadInt(pvd, 166);
+                var result = new Dictionary<string, string>(StringComparer.Ordinal);
+                for (int offset = 0; offset < size; offset += 2048)
+                {
+                    byte[] sector = ReadSector(track, root + offset / 2048);
+                    for (int entry = 0; entry < sector.Length && sector[entry] != 0; entry += sector[entry])
+                    {
+                        int length = sector[entry];
+                        if (length < 34 || entry + length > sector.Length || sector[entry + 32] > length - 33)
+                            throw new InvalidDataException("Malformed ISO 9660 directory record.");
+                        string name = Encoding.ASCII.GetString(sector, entry + 33, sector[entry + 32]);
+                        if (!Regex.IsMatch(name, @"^R[1-7][1-3][A-D]__\.MMD;1$"))
+                            continue;
+                        result.Add(name.Substring(0, 4), Fingerprint(ReadInt(sector, entry + 2),
+                            ReadInt(sector, entry + 10)));
+                    }
+                }
+                return result;
+            }
+        }
+
+        private static byte[] ReadSector(BinaryReader track, int sector)
+        {
+            track.BaseStream.Position = 2352L * sector + 16;
+            byte[] data = track.ReadBytes(2048);
+            if (data.Length != 2048) throw new EndOfStreamException("Incomplete ISO 9660 sector.");
+            return data;
+        }
+
+        private static int ReadInt(byte[] data, int at)
+        {
+            return data[at] | data[at + 1] << 8 | data[at + 2] << 16 | data[at + 3] << 24;
+        }
+
+        // HardwareSubmissionFingerprint's length-prefixed UTF-8, big-endian integers.
+        private static string Fingerprint(int extent, int size)
+        {
+            using (var payload = new MemoryStream())
+            using (var hash = SHA256.Create())
+            {
+                WriteString(payload, "SCD_STAGE_LOAD");
+                WriteInt(payload, extent);
+                WriteInt(payload, size);
+                WriteInt(payload, 0);
+                WriteInt(payload, 0);
+                WriteString(payload, "RunMMD");
+                WriteInt(payload, 0);
+                return "sha256:" + BitConverter.ToString(hash.ComputeHash(payload.ToArray()))
+                    .Replace("-", "").ToLowerInvariant();
+            }
+        }
+
+        private static void WriteString(Stream output, string value)
+        {
+            byte[] bytes = Encoding.UTF8.GetBytes(value);
+            WriteInt(output, bytes.Length);
+            output.Write(bytes, 0, bytes.Length);
+        }
+
+        private static void WriteInt(Stream output, int value)
+        {
+            output.WriteByte((byte)(value >> 24));
+            output.WriteByte((byte)(value >> 16));
+            output.WriteByte((byte)(value >> 8));
+            output.WriteByte((byte)value);
+        }
+    }
+}

@@ -352,6 +352,28 @@ class V5ConformanceContractTests(unittest.TestCase):
             if path.is_file()
         }
 
+    def test_cd_stage_readiness_rejects_invalid_order_identity_and_phase(self):
+        from traces.validate_trace_v5 import Validation
+        accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"
+        manifest = json.loads((accepted / "run_manifest.json").read_text())
+        edge = json.loads(gzip.decompress((accepted / "hardware_timing.jsonl.gz").read_bytes()))
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            path = root / "hardware_timing.jsonl"
+            for events, message in (
+                ([{**edge, "raw_frame": 5}], "stage readiness outside its load phase at ordinal 0"),
+                ([{**edge, "ordinal": 1}], "stage readiness outside its load phase at ordinal 0"),
+                ([{**edge, "boundary": "vint_service"}], "matching CD run-root stage_load_entry"),
+                ([edge, {**edge, "raw_frame": 14, "ordinal": 1}], "events must use canonical ordering"),
+                ([], "expected one stage readiness edge for each run transition"),
+            ):
+                with self.subTest(events=events):
+                    path.write_text("".join(json.dumps(event) + "\n" for event in events))
+                    validator = Validation(root)
+                    validator.validate_run_stage_readiness(path, manifest)
+                    self.assertEqual(1, len(validator.errors))
+                    self.assertIn(message, validator.errors[0])
+
     def assert_fault_is_present(self, case: dict[str, object]) -> None:
         root = COMMITTED_PACK / str(case["root"])
         fault = case["fault"]

@@ -55,15 +55,24 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 h.Ram[ScdRam.Act] = (byte)(frame >= 7 ? 1 : 0);
                 h.Ram[ScdRam.LevelFrames + 1] = (byte)(frame >= 7 ? frame - 7 : Math.Min(frame - 1, 1));
                 InstallVector(h);
+                h.Ram[ScdRam.VIntRoutine] = 8;
                 Enter(h, frame == 3 ? 0 : 1);
             });
+            const string fingerprint = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
             string output = TestScratch.CreateRootPath("scd-run");
             Directory.CreateDirectory(output);
             try
             {
                 WithMovie(9, movie =>
-                    ScdRunCapture.Capture(movie, host, wordRam, Inputs(), "2026-12-01", output, "test", false));
+                    ScdRunCapture.Capture(movie, host, wordRam, Inputs(), "2026-12-01", output, "test", false,
+                        new Dictionary<string, string> { ["R12A"] = fingerprint }));
                 AssertEx.Equal(9, host.CompletedFrame);
+                var edge = JObject.Parse(File.ReadAllText(Path.Combine(output, ScdStageReadiness.FileName)));
+                AssertEx.Equal(7, (int)edge["raw_frame"]);
+                AssertEx.Equal(0, (int)edge["ordinal"]);
+                AssertEx.Equal("scd_stage_load", (string)edge["kind"]);
+                AssertEx.Equal("stage_load_entry", (string)edge["boundary"]);
+                AssertEx.Equal(fingerprint, (string)edge["submission_fingerprint"]);
                 var manifest = JObject.Parse(File.ReadAllText(Path.Combine(output, "run_manifest.json")));
                 var segments = (JArray)manifest["segments"];
                 AssertEx.Equal(2, segments.Count);
