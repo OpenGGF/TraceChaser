@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from traces.validate_trace_v5 import FADE_TIMING_FILE, VINT_SERVICE_FILE, Validation, reject_duplicate_keys
+from traces.validate_trace_v5 import FADE_TIMING_FILE, RESULTS_SETUP_FILE, VINT_SERVICE_FILE, Validation, reject_duplicate_keys
 
 
 MANIFEST_FORMAT = "tracechaser-v5-artifact-manifest-v1"
@@ -455,11 +455,11 @@ def _accepted_stage_readiness_case() -> Case:
         for index, stage in enumerate(("R11A", "R12A"))
     ]
     first, last = segments
-    last["bk2_frame_offset"] = 55
+    last["bk2_frame_offset"] = 84
     special = {"dir": "special", "kind": "special_stage", "trace_profile": "scd_special_stage",
                "bk2_frame_offset": 15, "trace_frame_count": 29, "special_stage_index": 0}
     results = {**special, "dir": "results", "kind": "special_stage_results",
-               "trace_profile": "scd_special_results", "bk2_frame_offset": 45, "trace_frame_count": 1}
+               "trace_profile": "scd_special_results", "bk2_frame_offset": 71, "trace_frame_count": 1}
     transitions = [
         {"from_segment": index, "to_segment": index + 1, "entry_kind": kind,
          "mode_change_bk2_frame": source["bk2_frame_offset"] + source["trace_frame_count"]}
@@ -484,14 +484,20 @@ def _accepted_stage_readiness_case() -> Case:
     files["special/" + FADE_TIMING_FILE] = _timing_bytes(
         *({"event": "special_stage_fade_lag", "raw_frame": row, "handler": "vint_lag"} for row in lag_rows),
         {"event": "special_stage_fade_end", "raw_frame": 26, "handler": "vint_copy_stage1_1"})
+    results_rows, results_end = [69, 70], 70
+    identity = {"setup_ordinal": 0, "submission_fingerprint": FINGERPRINT_C}
+    files[RESULTS_SETUP_FILE] = _timing_bytes(
+        *({**identity, "event": "results_setup_lag", "raw_frame": row, "handler": "vint_lag"}
+          for row in results_rows),
+        {**identity, "event": "results_setup_end", "raw_frame": results_end, "handler": "vint_results"})
     events = [_timing(raw, "stage_load_entry", "scd_stage_load", index, fingerprint)
-              for index, (raw, fingerprint) in enumerate(((15, FINGERPRINT_A), (55, FINGERPRINT_B)))]
+              for index, (raw, fingerprint) in enumerate(((15, FINGERPRINT_A), (84, FINGERPRINT_B)))]
     # The two-edge synthetic vector is plain so the pack is byte-identical
     # across zlib versions. Real capture still publishes deterministic gzip.
     files["hardware_timing.jsonl"] = _timing_bytes(*events)
     return Case("accept-cd-entry", ("hardware-kind",), STAGE_READINESS_CONSUMER, files,
                 {"edges": [{key: value for key, value in edge.items() if key != "event"} for edge in events],
-                 "lag_rows": lag_rows})
+                 "lag_rows": lag_rows, "results_setup": [results_rows, results_end, FINGERPRINT_C]})
 
 
 def _reject_width_case(identifier: str, rule: str, game: str, profile: str,
@@ -889,8 +895,11 @@ def _normalize_case(root: Path, consumer_entry: str) -> dict[str, Any]:
     if consumer_entry == STAGE_READINESS_CONSUMER:
         events = _read_jsonl(_single(root, "hardware_timing.jsonl"))
         fade = _read_jsonl(_single(root / "special", FADE_TIMING_FILE))
+        setup = _read_jsonl(_single(root, RESULTS_SETUP_FILE))
         return {"edges": [{key: value for key, value in event.items() if key != "event"} for event in events],
-                "lag_rows": [event["raw_frame"] for event in fade if event["event"] == "special_stage_fade_lag"]}
+                "lag_rows": [event["raw_frame"] for event in fade if event["event"] == "special_stage_fade_lag"],
+                "results_setup": [[event["raw_frame"] for event in setup[:-1]],
+                                  setup[-1]["raw_frame"], setup[-1]["submission_fingerprint"]]}
 
     if consumer_entry == VINT_CONSUMER:
         path = _optional_single(root, VINT_SERVICE_FILE)

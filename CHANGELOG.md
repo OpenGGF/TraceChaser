@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Record SPMM results setup lag and the first results VSync handoff in the
+  Sonic CD run-root V5 timing companion.
+
 - Record serviced Sonic CD special-stage entry fade lag in a dedicated V5
   companion. The run observer qualifies the installed `VInt_Lag` branch and
   the return from `FadeFromWhite`. The validator checks the observed phase

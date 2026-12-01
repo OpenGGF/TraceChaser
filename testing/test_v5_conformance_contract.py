@@ -396,6 +396,36 @@ class V5ConformanceContractTests(unittest.TestCase):
                     self.assertEqual(1, len(validator.errors))
                     self.assertIn(message, validator.errors[0])
 
+    def test_cd_results_setup_rejects_order_handler_identity_and_placement(self):
+        from traces.validate_trace_v5 import RESULTS_SETUP_FILE, Validation
+
+        accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"
+        manifest = json.loads((accepted / "run_manifest.json").read_text())
+        first, last, end = map(json.loads, (accepted / RESULTS_SETUP_FILE).read_text().splitlines())
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            stream = root / RESULTS_SETUP_FILE
+            for events, message in (
+                ([first, last, end], None),
+                ([end], None),
+                ([last, first, end], "setup lag rows must be consecutive and ordered"),
+                ([first, end, last], "results setup end must follow its last lag"),
+                ([{**first, "raw_frame": 43}, last, end], "is outside the results setup gap"),
+                ([{**first, "handler": "vint_results"}, last, end], "has invalid handler"),
+                ([{**first, "submission_fingerprint": "sha256:" + "0" * 64}, last, end],
+                 "has inconsistent results setup identity"),
+                ([first, last], "missing observed results setup end"),
+            ):
+                with self.subTest(events=events):
+                    stream.write_text("".join(json.dumps(event) + "\n" for event in events))
+                    validator = Validation(root)
+                    validator.validate_results_setup(stream, manifest)
+                    if message is None:
+                        self.assertEqual([], validator.errors)
+                    else:
+                        self.assertEqual(1, len(validator.errors))
+                        self.assertIn(message, validator.errors[0])
+
     def test_cd_special_results_reject_foreign_stage_identity(self):
         from traces.validate_trace_v5 import Validation
         accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"

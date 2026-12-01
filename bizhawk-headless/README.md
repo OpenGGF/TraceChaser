@@ -774,6 +774,16 @@ same RunMMD readiness stream. `special_results` runs inside SPMM and has
 no load edge. `stage_exit` records the next level's ordinary RunMMD edge.
 Results exit and both entry loads retain their physical BK2 gaps.
 
+The run-root `special_results_setup_timing.jsonl.gz` covers resident SPMM
+preparation between the exit whiteout and the first routine-5 results VSync.
+The observer qualifies the post-handshake entry, the actual `VInt_Lag`
+branch and the arm site that leads to the first serviced results interrupt
+(Special Stage/Main.asm:293–353,884–905,999–1007). Each setup carries its
+run-local ordinal and separate fingerprint of the resident operation. Rows
+are absolute BK2 indices. A final lag event can share a row with the end
+event, in that order. The setup companion is absent from runs without a
+campaign results transition.
+
 Resets, boss-to-round progression, title, demos and endings are outside
 this capture mode. Keep all derived CD
 payloads in private scratch pending approval of the exact bytes.

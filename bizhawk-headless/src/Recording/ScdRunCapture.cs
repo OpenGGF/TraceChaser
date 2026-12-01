@@ -18,6 +18,8 @@ namespace OpenGGF.BizHawk.Headless
             var segments = new JArray();
             var transitions = new JArray();
             var readiness = new List<string>();
+            var resultsTiming = new List<string>();
+            int resultsOrdinal = 0;
             SegmentCapture active = null;
             ScdSpecialRunCapture excursion = null;
             int specialIndex = -1;
@@ -40,7 +42,14 @@ namespace OpenGGF.BizHawk.Headless
                     host.Advance();
                     ScdTraceCaptureRunner.RequireCompleted(host, index + 1);
 
-                    var program = observer.CloseRow(host, out bool completedResults, out var fadeTiming);
+                    var program = observer.CloseRow(host, out bool completedResults, out var fadeTiming,
+                        out bool setupLag, out bool setupEnd);
+                    if (setupLag || setupEnd)
+                    {
+                        var fingerprint = ScdStageReadiness.ResultsSetupFingerprint(stagePrograms["SPMM"]);
+                        if (setupLag) resultsTiming.Add(FormatResultsTiming(index, resultsOrdinal, fingerprint, false));
+                        if (setupEnd) resultsTiming.Add(FormatResultsTiming(index, resultsOrdinal++, fingerprint, true));
+                    }
                     if (excursion != null && program == ScdSpecialRunObserver.Program.None)
                     {
                         segments.Add(excursion.Finish(inputs, date, compress));
@@ -149,14 +158,9 @@ namespace OpenGGF.BizHawk.Headless
                 excursion?.Dispose();
                 active?.Dispose();
             }
-            string readinessPath = Path.Combine(output, ScdStageReadiness.FileName);
-            File.WriteAllText(readinessPath, string.Join("\n", readiness) + "\n", Utf8);
-            if (compress)
-            {
-                new TracePayloadCompressor(0).CompressAndVerify(readinessPath,
-                    readinessPath + TracePayloadCompressor.GzipExtension);
-                File.Delete(readinessPath);
-            }
+            WriteTiming(output, ScdStageReadiness.FileName, readiness, compress);
+            if (resultsTiming.Count != 0)
+                WriteTiming(output, "special_results_setup_timing.jsonl", resultsTiming, compress);
             var manifest = new JObject
             {
                 ["trace_schema"] = TraceContract.Schema,
@@ -170,6 +174,27 @@ namespace OpenGGF.BizHawk.Headless
                 ["dynamic_art_gap_transitions"] = new JArray()
             };
             File.WriteAllText(Path.Combine(output, "run_manifest.json"), manifest.ToString() + "\n", Utf8);
+        }
+
+        private static string FormatResultsTiming(int row, int ordinal, string fingerprint, bool end)
+        {
+            return new JObject
+            {
+                ["event"] = end ? "results_setup_end" : "results_setup_lag",
+                ["raw_frame"] = row,
+                ["setup_ordinal"] = ordinal,
+                ["submission_fingerprint"] = fingerprint,
+                ["handler"] = end ? "vint_results" : "vint_lag"
+            }.ToString(Newtonsoft.Json.Formatting.None);
+        }
+
+        private static void WriteTiming(string output, string name, List<string> events, bool compress)
+        {
+            string path = Path.Combine(output, name);
+            File.WriteAllText(path, string.Join("\n", events) + "\n", Utf8);
+            if (!compress) return;
+            new TracePayloadCompressor(0).CompressAndVerify(path, path + TracePayloadCompressor.GzipExtension);
+            File.Delete(path);
         }
 
         private static void AddTransition(JArray transitions, int destination, string kind, int sourceEnd)

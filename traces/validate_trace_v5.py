@@ -55,6 +55,9 @@ FADE_TIMING_HANDLERS = {
     "special_stage_fade_lag": "vint_lag",
     "special_stage_fade_end": "vint_copy_stage1_1",
 }
+RESULTS_SETUP_FILE = "special_results_setup_timing.jsonl"
+RESULTS_SETUP_HANDLERS = {"results_setup_lag": "vint_lag", "results_setup_end": "vint_results"}
+RESULTS_SETUP_FIELDS = frozenset({"event", "raw_frame", "setup_ordinal", "submission_fingerprint", "handler"})
 VINT_SERVICE_GAMES = frozenset({"scd"})
 
 
@@ -82,9 +85,12 @@ class Validation:
         if not metadata_paths:
             self.reject(self.root, "trace fleet must contain at least one metadata document")
         fixture_directories = {path.parent for path in metadata_paths}
+        run_directories = {path.parent for path in manifest_paths}
         for path in files:
             if path.name in {FADE_TIMING_FILE, FADE_TIMING_FILE + ".gz"} and path.parent not in fixture_directories:
                 self.reject(path, "fade timing requires special-stage segment metadata")
+            if path.name in {RESULTS_SETUP_FILE, RESULTS_SETUP_FILE + ".gz"} and path.parent not in run_directories:
+                self.reject(path, "results setup timing requires a Sonic CD run root")
         for path in metadata_paths:
             self.validate_metadata(path)
         for path in manifest_paths:
@@ -217,9 +223,68 @@ class Validation:
                 self.validate_run_stage_readiness(timing, manifest)
         elif timing is not None:
             self.reject(timing, "stage readiness requires a Sonic CD run manifest")
+        results_setup = self.single_payload(path.parent, RESULTS_SETUP_FILE, required=False)
+        if results_setup is not None:
+            self.validate_results_setup(results_setup, manifest)
         interstitial = path.parent / "hardware_timing_interstitial.jsonl"
         if interstitial.is_file():
             self.validate_interstitial_timing(interstitial)
+
+    def validate_results_setup(self, path: Path, manifest: dict[str, Any]) -> None:
+        if manifest.get("game") != "scd":
+            self.reject(path, "results setup timing requires a Sonic CD run root")
+            return
+        transitions, segments = manifest.get("transitions"), manifest.get("segments")
+        if not isinstance(transitions, list) or not isinstance(segments, list):
+            return
+        gaps = []
+        for edge in transitions:
+            if not isinstance(edge, dict) or edge.get("entry_kind") != "special_results":
+                continue
+            source, destination = edge.get("mode_change_bk2_frame"), edge.get("to_segment")
+            if type(source) is not int or type(destination) is not int or not 0 <= destination < len(segments):
+                return
+            target = segments[destination]
+            if not isinstance(target, dict) or type(target.get("bk2_frame_offset")) is not int:
+                return
+            gaps.append((source, target["bk2_frame_offset"]))
+        content = self.read_text(path)
+        if content is None:
+            return
+        if not content.endswith("\n") or "\r" in content:
+            self.reject(path, f"{RESULTS_SETUP_FILE} must use LF-terminated UTF-8 lines")
+            return
+        ordinal, previous, identity = 0, None, None
+        for number, line in enumerate(content.splitlines(), 1):
+            try:
+                event = json.loads(line, object_pairs_hook=reject_duplicate_keys)
+                if line != line.strip() or not isinstance(event, dict) or set(event) != RESULTS_SETUP_FIELDS:
+                    raise ValueError("has unknown or missing field")
+                name, row = event["event"], event["raw_frame"]
+                if not isinstance(name, str) or RESULTS_SETUP_HANDLERS.get(name) != event["handler"] or name not in RESULTS_SETUP_HANDLERS:
+                    raise ValueError("has invalid handler for its event")
+                if type(event["setup_ordinal"]) is not int or event["setup_ordinal"] != ordinal or ordinal >= len(gaps):
+                    raise ValueError("has invalid setup ordinal")
+                start, end = gaps[ordinal]
+                if type(row) is not int or not start <= row < end:
+                    raise ValueError("is outside the results setup gap")
+                fingerprint = event["submission_fingerprint"]
+                if not isinstance(fingerprint, str) or not FINGERPRINT.fullmatch(fingerprint) or identity not in (None, fingerprint):
+                    raise ValueError("has inconsistent results setup identity")
+                identity = fingerprint
+                if name == "results_setup_end":
+                    if row != end - 1 or previous not in (None, row):
+                        raise ValueError("results setup end must follow its last lag and precede first service")
+                    ordinal, previous, identity = ordinal + 1, None, None
+                else:
+                    if previous is not None and row != previous + 1:
+                        raise ValueError("setup lag rows must be consecutive and ordered")
+                    previous = row
+            except ValueError as error:
+                self.reject(path, f"line {number} {error}")
+                return
+        if not gaps or ordinal != len(gaps):
+            self.reject(path, "missing observed results setup end")
 
     def validate_envelope(self, path: Path, document: dict[str, Any]) -> None:
         for key in sorted(LEGACY_KEYS.intersection(document)):
