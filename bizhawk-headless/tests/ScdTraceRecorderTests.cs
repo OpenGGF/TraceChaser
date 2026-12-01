@@ -28,6 +28,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
         public static void Register(ICollection<TestMain.TestCase> tests)
         {
+            tests.Add(new TestMain.TestCase("ScdRunCapture watches TITLEM and qualifies New Game entry", RecordsTitleRun));
             tests.Add(new TestMain.TestCase("ScdRunCapture records adjacent stage spans and re-arms V-INT", RecordsStageRun));
             tests.Add(new TestMain.TestCase("ScdRunCapture observes a special stage, results, and returning level", RecordsSpecialRun));
             tests.Add(new TestMain.TestCase("ScdTraceCsvWriter reads the Sonic CD stage globals", RowReadsCdGlobals));
@@ -42,6 +43,63 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("Scd timing payload is compressed even when empty", CompressesEmptyTiming));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects two V-INT entries in one frame", RejectsTwoEntriesInOneFrame));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects a V-INT vector change during recording", RejectsVectorChange));
+        }
+
+        private static void RecordsTitleRun()
+        {
+            var wordRam = new FakeWordRam();
+            var host = new FakeS1Host((h, frame) =>
+            {
+                if (frame <= 4)
+                {
+                    h.SetU32(ScdVIntServiceObserver.Level6TargetRam, 0xFF22AA);
+                    h.SetU32(0x22AA, 0x48E7FFFE);
+                    h.Ram[0x0F00] = (byte)(frame == 2 || frame == 4 ? 1 : 0);
+                    h.SetU16(0xFA40, (ushort)(frame == 4 ? 5 : 0));
+                    h.FireExecuteCallback(0xFF22AA);
+                    h.SetU16(0xFA44, (ushort)(frame == 4 ? 2 : frame > 1 ? 1 : 0));
+                    if (frame == 4)
+                    {
+                        h.Ram[0xFA0E] = 1;
+                        h.SetU32(ScdVIntServiceObserver.Level6TargetRam, 0xFF0BE4);
+                    }
+                    return;
+                }
+
+                h.Ram[ScdRam.LevelStarted] = 1;
+                h.Ram[ScdRam.PlayerBase] = 1;
+                h.Ram[ScdRam.TimeZone] = 1;
+                h.SetU16(ScdRam.LevelFrames, (ushort)(frame - 5));
+                InstallVector(h);
+                h.Ram[ScdRam.VIntRoutine] = 8;
+                Enter(h, 1);
+            });
+            const string fingerprint = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            string output = TestScratch.CreateRootPath("scd-title-run");
+            Directory.CreateDirectory(output);
+            try
+            {
+                WithMovie(7, movie =>
+                    ScdRunCapture.Capture(movie, host, wordRam, Inputs(), "2026-12-01", output, "test", false,
+                        new Dictionary<string, string> { ["R11A"] = fingerprint }, titleRun: true));
+                var manifest = JObject.Parse(File.ReadAllText(Path.Combine(output, "run_manifest.json")));
+                AssertEx.Equal("title_screen", (string)manifest["segments"][0]["kind"]);
+                AssertEx.Equal(1, (int)manifest["segments"][0]["bk2_frame_offset"]);
+                AssertEx.Equal(3, (int)manifest["segments"][0]["trace_frame_count"]);
+                AssertEx.Equal("new_game", (string)manifest["transitions"][0]["entry_kind"]);
+                AssertEx.Equal(4, (int)manifest["transitions"][0]["mode_change_bk2_frame"]);
+                var edge = JObject.Parse(File.ReadAllText(Path.Combine(output, ScdStageReadiness.FileName)));
+                AssertEx.Equal(5, (int)edge["raw_frame"]);
+                AssertEx.Equal(fingerprint, (string)edge["submission_fingerprint"]);
+                AssertEx.Equal("{\"event\":\"title_lag\",\"raw_frame\":1,\"handler\":\"vint_lag\"}\n",
+                    File.ReadAllText(Path.Combine(output, "000-title", "title_lag_timing.jsonl")));
+                AssertEx.Equal("frame,vint_counter,vint_routine\n0,1,0\n1,1,-1\n2,2,5\n",
+                    File.ReadAllText(Path.Combine(output, "000-title", "physics.csv")));
+            }
+            finally
+            {
+                Directory.Delete(output, true);
+            }
         }
 
         private static void RecordsStageRun()

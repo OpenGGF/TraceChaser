@@ -719,6 +719,18 @@ frames: the title reads the pad only on non-lag V-INTs, so a one-frame tap can
 be missed. In the menu, holding Up or Down moves one entry every 8 loops, and
 Up wraps from the first entry to the last.
 
+### Sonic CD title to New Game
+
+Use `--scd-title-run` with the USA disc, BIOS and an input-only power-on BK2
+that enters New Game and ends in a supported stage. The leading `scd_title`
+member begins on TITLEM's first armed VSync. It records comparison-only
+service counter and routine observations and a separate
+`title_lag_timing.jsonl.gz` for executed unarmed interrupts. The observer
+qualifies TITLEM's installed V-INT vector and handler. Rows before that member
+retain their physical movie positions as provenance. The `new_game` edge
+uses the existing run-root readiness stream and independently resolved R11A
+RunMMD identity at its actual first routine-$08 service.
+
 ### Sonic CD stage-to-stage movies
 
 Use `--scd-run` in place of `--scd-trace` with the same explicit USA

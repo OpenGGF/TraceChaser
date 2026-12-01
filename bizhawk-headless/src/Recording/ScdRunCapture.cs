@@ -13,7 +13,7 @@ namespace OpenGGF.BizHawk.Headless
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
         internal static void Capture(Bk2Movie movie, IGpgxHost host, IScdWordRamReader wordRam,
-            ScdTraceInputs inputs, string date, string output, string runId, bool compress, IReadOnlyDictionary<string, string> stagePrograms)
+            ScdTraceInputs inputs, string date, string output, string runId, bool compress, IReadOnlyDictionary<string, string> stagePrograms, bool titleRun = false)
         {
             var segments = new JArray();
             var transitions = new JArray();
@@ -32,6 +32,7 @@ namespace OpenGGF.BizHawk.Headless
             bool interveningProgram = false;
             int index = 0;
             using (var observer = new ScdSpecialRunObserver(host))
+            using (var title = titleRun ? new ScdTitleRunCapture(host) : null)
             try
             {
                 foreach (Bk2Frame input in movie.OpenFrameStream())
@@ -41,6 +42,7 @@ namespace OpenGGF.BizHawk.Headless
                     S1TraceCaptureRunner.ApplyFrame(input, host);
                     host.Advance();
                     ScdTraceCaptureRunner.RequireCompleted(host, index + 1);
+                    title?.CloseRow(host, index);
 
                     var program = observer.CloseRow(host, out bool completedResults, out var fadeTiming,
                         out bool setupLag, out bool setupEnd);
@@ -112,7 +114,7 @@ namespace OpenGGF.BizHawk.Headless
                                 finishedResults = false;
                             }
                             bool levelLoopServiced = active.Sample(input, host);
-                            if (first && previousStage != null)
+                            if (first && (previousStage != null || title != null))
                             {
                                 if (!levelLoopServiced)
                                     throw new InvalidDataException("Destination entry lacks its first level V-INT at BK2 row " + index);
@@ -139,6 +141,13 @@ namespace OpenGGF.BizHawk.Headless
                             string kind = TransitionKind(previousStage, start, warpPeriod,
                                 specialStage, interveningProgram, finishedResults);
                             AddTransition(transitions, segments.Count, kind, sourceEnd);
+                        }
+                        else if (title != null)
+                        {
+                            if (StageFile(start) != "R11A")
+                                throw new InvalidDataException("Expected the first retail stage from IPX NewGame.");
+                            segments.Add(title.Finish(output, inputs, date, compress));
+                            AddTransition(transitions, segments.Count, "new_game", title.End);
                         }
                         active = new SegmentCapture(output, segments.Count, index + 1, start, host, wordRam);
                         specialIndex = -1;
@@ -188,10 +197,10 @@ namespace OpenGGF.BizHawk.Headless
             }.ToString(Newtonsoft.Json.Formatting.None);
         }
 
-        private static void WriteTiming(string output, string name, List<string> events, bool compress)
+        internal static void WriteTiming(string output, string name, List<string> events, bool compress)
         {
             string path = Path.Combine(output, name);
-            File.WriteAllText(path, string.Join("\n", events) + "\n", Utf8);
+            File.WriteAllText(path, events.Count == 0 ? "" : string.Join("\n", events) + "\n", Utf8);
             if (!compress) return;
             new TracePayloadCompressor(0).CompressAndVerify(path, path + TracePayloadCompressor.GzipExtension);
             File.Delete(path);
