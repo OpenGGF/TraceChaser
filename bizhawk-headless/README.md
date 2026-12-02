@@ -746,7 +746,8 @@ and the half-open span beginning at `bk2_frame_offset` with
 `trace_frame_count` rows. A transition's `mode_change_bk2_frame` is the
 first BK2 row outside the outgoing segment. The interval from that row
 up to the next segment's offset is an unrepresented transition gap.
-`level_advance` identifies the next act in the same round.
+`level_advance` identifies the next act in the same round or the Act 1
+Present entry in the following round after its predecessor’s boss returns.
 `time_warp` identifies a new period of the same act, using the
 `timeZone` warp bit observed before the source exits and the intervening
 program change (IPX `RunLevel`, `src/CD Initial Program/IPX.asm:549-591`).

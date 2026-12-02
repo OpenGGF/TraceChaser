@@ -30,6 +30,7 @@ namespace OpenGGF.BizHawk.Headless
             int warpPeriod = -1;
             bool specialStage = false;
             bool interveningProgram = false;
+            bool interveningMmd = false;
             int index = 0;
             using (var observer = new ScdSpecialRunObserver(host))
             using (var title = titleRun ? new ScdTitleRunCapture(host) : null)
@@ -91,6 +92,8 @@ namespace OpenGGF.BizHawk.Headless
                     {
                         bool stageProgram = ScdTraceCaptureRunner.StageProgramHeaderSha256(wordRam) == stageHeader;
                         interveningProgram |= !stageProgram;
+                        if (!stageProgram && (active?.Start ?? previousStage)?.ActRaw == 2)
+                            interveningMmd |= HasMmdEntry(wordRam);
                         inStage &= stageProgram;
                     }
                     if (active != null)
@@ -139,7 +142,7 @@ namespace OpenGGF.BizHawk.Headless
                         if (previousStage != null)
                         {
                             string kind = TransitionKind(previousStage, start, warpPeriod,
-                                specialStage, interveningProgram, finishedResults);
+                                specialStage, interveningProgram, interveningMmd, finishedResults);
                             AddTransition(transitions, segments.Count, kind, sourceEnd);
                         }
                         else if (title != null)
@@ -154,6 +157,7 @@ namespace OpenGGF.BizHawk.Headless
                         warpPeriod = -1;
                         specialStage = false;
                         interveningProgram = false;
+                        interveningMmd = false;
                     }
                     index++;
                 }
@@ -218,7 +222,7 @@ namespace OpenGGF.BizHawk.Headless
         }
 
         private static string TransitionKind(ScdTraceStart source, ScdTraceStart destination,
-            int warpPeriod, bool specialStage, bool interveningProgram, bool finishedResults)
+            int warpPeriod, bool specialStage, bool interveningProgram, bool interveningMmd, bool finishedResults)
         {
             if (warpPeriod >= 0 && interveningProgram && source.ZoneId == destination.ZoneId && source.ActRaw == destination.ActRaw
                 && source.TimeZoneRaw != destination.TimeZoneRaw && warpPeriod == destination.TimeZoneRaw)
@@ -229,8 +233,29 @@ namespace OpenGGF.BizHawk.Headless
                 if (specialStage && finishedResults) return "stage_exit";
                 if (!specialStage && !interveningProgram) return "level_advance";
             }
+            // IPX RunBossLevel returns to the campaign, which calls the next
+            // round's Act 1 Present (src/CD Initial Program/IPX.asm:211-234,606-629).
+            if (warpPeriod < 0 && !specialStage && !interveningMmd
+                && source.ActRaw == 2 && destination.ZoneId == source.ZoneId + 1
+                && destination.ActRaw == 0 && destination.TimeZoneRaw == 1)
+                return "level_advance";
             throw new InvalidDataException("Unsupported Sonic CD run boundary: " + StageFile(source)
-                + " -> " + StageFile(destination) + ".");
+                + " -> " + StageFile(destination) + " (warp=" + warpPeriod
+                + ", special=" + specialStage + ", intervening MMD=" + interveningMmd + ").");
+        }
+
+        private static bool HasMmdEntry(IScdWordRamReader wordRam)
+        {
+            // WriteSaveData temporarily replaces the header with the save record
+            // (src/CD Initial Program/IPX.asm:1438-1475). RunMMD gets its actual
+            // entry from mmdEntry (IPX.asm:1319-1321, src/_Include/MMD.inc:25).
+            const int entryOffset = 0x08;
+            uint entry = 0;
+            for (int index = 0; index < 4; index++)
+                entry = entry << 8 | wordRam.ReadWordRam2MByte(entryOffset + index);
+            return (entry >= ScdVIntServiceObserver.WordRam2MBase + ScdRam.MmdHeaderBytes
+                    && entry < ScdVIntServiceObserver.WordRam2MBase + ScdVIntServiceObserver.WordRam2MSize)
+                || (entry >= 0xFF0000 && entry <= 0xFFFFFF);
         }
 
         private static string StageFile(ScdTraceStart start)
