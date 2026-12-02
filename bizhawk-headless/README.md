@@ -733,6 +733,15 @@ RunMMD identity at its actual first routine-$08 service.
 
 ### Sonic CD opening return
 
+Use `--scd-attract-run` for the natural USA title rotation through OPEN_M,
+DEMO11A and the first armed TITLEM after the ordinary demo. The input-only
+movie must end inside that title on an armed service. The recorder verifies
+the installed DEMO11A program, its initial routine-zero count, and the
+executed $08/$00 handlers. The disc-work stream carries the verified program
+and stream service boundaries. The demo segment's physics input column
+still contains the external BK2 pad. Production reads the demo tape from the
+disc.
+
 Use `--scd-opening-run` for an input-only power-on movie that idles through
 the first natural opening-film visit and ends on an armed service in the
 returning title. The two `scd_title` members share one physical movie cursor

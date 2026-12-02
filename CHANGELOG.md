@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Capture the first USA Sonic CD attract demo with `--scd-attract-run`.
+  Observe DEMO11A's verified RunMMD entry and routine-zero load count, then
+  record the returning TITLEM's first armed service.
+
 - Observe routine-zero V-INT entries after the Sonic CD stage clock clear
   and before the first gameplay service in each represented fresh load.
 - Record SPMM results setup lag and the first results VSync handoff in the

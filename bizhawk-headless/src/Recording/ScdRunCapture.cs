@@ -293,9 +293,10 @@ namespace OpenGGF.BizHawk.Headless
                 ?? throw new InvalidDataException("Unknown Sonic CD stage file.");
         }
 
-        private sealed class SegmentCapture : IDisposable
+        internal sealed class SegmentCapture : IDisposable
         {
             private readonly string name;
+            private readonly string demoProgram;
             private readonly string directory;
             private readonly int offset;
             private readonly ScdAuxEventEngine aux = new ScdAuxEventEngine();
@@ -310,11 +311,12 @@ namespace OpenGGF.BizHawk.Headless
             internal int? ReturnedTimeStones { get; set; }
 
             internal SegmentCapture(string output, int segmentIndex, int offset, ScdTraceStart start,
-                IGpgxHost host, IScdWordRamReader wordRam)
+                IGpgxHost host, IScdWordRamReader wordRam, string demoProgram = null)
             {
+                this.demoProgram = demoProgram;
                 Start = start;
                 this.offset = offset;
-                name = segmentIndex.ToString("D3", CultureInfo.InvariantCulture) + "-" + StageFile(start);
+                name = segmentIndex.ToString("D3", CultureInfo.InvariantCulture) + "-" + (demoProgram ?? StageFile(start));
                 directory = Path.Combine(output, name);
                 Directory.CreateDirectory(directory);
                 vint = ScdVIntServiceObserver.Attach(host, wordRam);
@@ -348,7 +350,7 @@ namespace OpenGGF.BizHawk.Headless
                 physics.WriteLine(ScdTraceCsvWriter.FormatRow(row, S1InputMask.FromFrame(input), host));
                 foreach (string line in aux.ProcessFrame(row, host, host.IsLagged, host.LagCount))
                     auxiliary.WriteLine(line);
-                string lost = vint.CloseRow(row, out bool levelLoopServiced);
+                string lost = vint.CloseRow(row, out bool levelLoopServiced, demoProgram != null);
                 if (lost != null)
                 {
                     if (row == 0 || levelFrames != previousLevelFrames)
@@ -391,7 +393,7 @@ namespace OpenGGF.BizHawk.Headless
                     ["trace_frame_count"] = row,
                     ["zone_id"] = Start.ZoneId,
                     ["act"] = Start.ActRaw + 1,
-                    ["stage_file"] = StageFile(Start)
+                    ["stage_file"] = demoProgram ?? StageFile(Start)
                 };
             }
 

@@ -14,7 +14,8 @@ namespace OpenGGF.BizHawk.Headless
         private const uint OpeningVInterrupt = 0xFF25DC;
 
         internal static void Capture(Bk2Movie movie, IGpgxHost host, ScdTraceInputs inputs, string date,
-            string output, string runId, bool compress, IReadOnlyDictionary<string, string> discWork)
+            string output, string runId, bool compress, IReadOnlyDictionary<string, string> discWork,
+            ScdAttractRunTail attract = null)
         {
             int row = 0, opened = -1, firstBank = -1, returned = -1;
             using (var cold = new ScdTitleRunCapture(host, 0xFF))
@@ -43,14 +44,17 @@ namespace OpenGGF.BizHawk.Headless
                 {
                     foreach (Bk2Frame input in movie.OpenFrameStream())
                     {
-                        if (input.Reset || input.Power || (cold.End >= 0 && returning == null && input.P1Start))
+                        if (input.Reset || input.Power || (cold.End >= 0 && (returning == null || attract != null) && input.P1Start))
                             throw new InvalidDataException("Opening run must follow the natural power-on film visit.");
                         S1TraceCaptureRunner.ApplyFrame(input, host);
+                        attract?.BeginRow(row);
                         host.Advance();
                         ScdTraceCaptureRunner.RequireCompleted(host, row + 1);
+                        attract?.EndRow();
                         cold.CloseRow(host, row);
                         returning?.CloseRow(host, row);
-                        if (returned == row) returning = new ScdTitleRunCapture(host, null);
+                        if (returned == row) returning = new ScdTitleRunCapture(host, attract == null ? (int?)null : 0xFF);
+                        if (returning?.End >= 0) attract?.CloseRow(input, row);
                         row++;
                     }
                     if (returning == null || returning.Offset <= returned || firstBank <= opened)
@@ -70,6 +74,7 @@ namespace OpenGGF.BizHawk.Headless
                         ScdDiscWork.Format(firstBank, 1, ScdDiscWork.Role.StreamStart, discWork["OPN.STM"]),
                         ScdDiscWork.Format(returning.Offset, 2, ScdDiscWork.Role.RunMMD, discWork["TITLEM"])
                     };
+                    attract?.Finish(segments, transitions, timing, returning.End, row);
                     ScdRunCapture.WriteTiming(output, ScdDiscWork.FileName, timing, compress);
                     ScdRunCapture.WriteManifest(output, runId, inputs, segments, transitions);
                 }
