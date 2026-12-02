@@ -33,6 +33,10 @@ SPECIAL_STAGE_PROFILE_OWNERS = {
 TIMING_FIELDS = frozenset({
     "event", "raw_frame", "boundary", "kind", "ordinal", "submission_fingerprint",
 })
+STAGE_LOAD_COUNT = "stage_load_interrupt_count"
+STAGE_LOAD_COUNT_FIELDS = frozenset({
+    "event", "raw_frame", "ordinal", "load_fingerprint", "routine_zero_count",
+})
 INTERSTITIAL_TIMING_FIELDS = frozenset({
     "event", "origin", "after_segment", "after_segment_index", "bk2_frame",
     "boundary", "kind", "ordinal", "submission_fingerprint",
@@ -475,6 +479,19 @@ class Validation:
             ("special_stage_results", "level"): ("stage_exit",),
         }
         spans = []
+        load_windows = []
+        first = segments[0]
+        first_dir = first.get("dir")
+        if first["kind"] == "level" and isinstance(first_dir, str):
+            member = (path.parent / first_dir).resolve()
+            metadata = member / "metadata.json"
+            if path.parent.resolve() in member.parents and metadata.is_file():
+                identity = self.read_json(metadata)
+                if isinstance(identity, dict) and "source_bk2_saveram_sha256" in identity:
+                    # The saved movie reaches the first stage through production Continue.
+                    startup_window = (0, first["bk2_frame_offset"])
+                    load_windows.append(startup_window)
+                    spans.append(startup_window)
         for index, edge in enumerate(transitions):
             source, destination = segments[index:index + 2]
             kinds = expected_kinds.get((source["kind"], destination["kind"]), ())
@@ -497,13 +514,16 @@ class Validation:
                     return
             else:
                 spans.append((end, start))
+            if destination["kind"] == "level":
+                load_windows.append((end, start))
         count = segments[-1]["bk2_frame_offset"] + segments[-1]["trace_frame_count"]
-        self.validate_timing(path, count, (segments[0]["bk2_frame_offset"], spans),
-                             opening_window=spans[0] if opening else None)
+        self.validate_timing(path, count, (first["bk2_frame_offset"], spans),
+                             opening_window=spans[0] if opening else None, load_windows=tuple(load_windows))
 
     def validate_timing(self, path: Path, frame_count: int,
                         disc_windows: tuple[int, list[tuple[int, int]]] | None = None,
-                        opening_window: tuple[int, int] | None = None) -> None:
+                        opening_window: tuple[int, int] | None = None,
+                        load_windows: tuple[tuple[int, int], ...] = ()) -> None:
         content = self.read_text(path)
         if content is None:
             return
@@ -512,7 +532,8 @@ class Validation:
             return
         previous: tuple[int, int, int, int] | None = None
         initial_errors = len(self.errors)
-        disc_events: list[tuple[int, int, str]] = []
+        disc_events: list[tuple[int, int, str, str]] = []
+        load_counts: list[tuple[int, int, str, int]] = []
         ordinals: dict[str, int] = {}
         identities: set[tuple[str, int]] = set()
         for number, line in enumerate(content.splitlines(), start=1):
@@ -522,7 +543,7 @@ class Validation:
             event = self.parse_timing_event(path, number, line, disc_windows is not None)
             if event is None:
                 continue
-            raw_frame, boundary, kind, ordinal = event
+            raw_frame, boundary, kind, ordinal, fingerprint, count = event
             if raw_frame >= frame_count:
                 self.reject(path, f"line {number} raw_frame {raw_frame} is outside [0, {frame_count})")
             identity = (kind, ordinal)
@@ -532,30 +553,41 @@ class Validation:
             if kind in ordinals and ordinal <= ordinals[kind]:
                 self.reject(path, f"line {number} ordinal must increase per kind {kind}")
             ordinals[kind] = ordinal
-            ordering = (raw_frame, 0, 0, ordinal) if disc_windows is not None else (
+            ordering = (raw_frame, int(count is not None), 0, ordinal) if disc_windows is not None else (
                 raw_frame, BOUNDARY_ORDER[boundary], KIND_ORDER[kind], ordinal)
             if previous is not None and ordering <= previous:
                 self.reject(path, f"line {number} events must use canonical ordering")
             previous = ordering
-            if disc_windows is not None:
-                disc_events.append((ordinal, raw_frame, boundary))
+            if count is not None:
+                load_counts.append((ordinal, raw_frame, fingerprint, count))
+            elif disc_windows is not None:
+                disc_events.append((ordinal, raw_frame, boundary, fingerprint))
         if disc_windows is None or len(self.errors) != initial_errors:
             return
         first_row, required_entries = disc_windows
-        for index, (ordinal, raw_frame, _) in enumerate(disc_events):
+        for index, (ordinal, raw_frame, _, _) in enumerate(disc_events):
             if ordinal != index or raw_frame < first_row:
                 self.reject(path, f"disc work outside its run window or nonconsecutive ordinal {ordinal}")
         if opening_window is not None:
             source_end, returning = opening_window
             expected = ("disc_program_entry", "disc_data_ready", "disc_program_entry")
-            if (tuple(boundary for _, _, boundary in disc_events) != expected
+            if (tuple(boundary for _, _, boundary, _ in disc_events) != expected
                     or not source_end <= disc_events[0][1] < disc_events[1][1] < disc_events[2][1] == returning):
                 self.reject(path, "opening run requires OPEN_M, first OPN.STM bank and returning TITLEM services in order")
+        else:
+            for start, end in required_entries:
+                if not any(start <= row <= end and boundary == "disc_program_entry"
+                           for _, row, boundary, _ in disc_events):
+                    self.reject(path, f"missing disc program entry in [{start}, {end}]")
+        if len(load_counts) != len(load_windows):
+            self.reject(path, f"expected {len(load_windows)} stage-load counts, found {len(load_counts)}")
             return
-        for start, end in required_entries:
-            if not any(start <= row <= end and boundary == "disc_program_entry"
-                       for _, row, boundary in disc_events):
-                self.reject(path, f"missing disc program entry in [{start}, {end}]")
+        for index, ((ordinal, row, fingerprint, count), (start, end)) in enumerate(zip(load_counts, load_windows)):
+            if ordinal != index or row != end or count > end - start:
+                self.reject(path, f"stage-load count has invalid ordinal, row or load window at ordinal {index}")
+            identities = {fp for _, at, boundary, fp in disc_events if at == row and boundary == "disc_program_entry"}
+            if identities and fingerprint not in identities:
+                self.reject(path, f"stage-load count disagrees with disc program identity at ordinal {index}")
 
     def validate_vint_service(self, path: Path, physics: Path, frame_count: int) -> None:
         """Grammar plus one structural rule: an event row must repeat the previous
@@ -607,7 +639,8 @@ class Validation:
                 self.reject(path, f"line {number} raw_frame {raw_frame} ran a main loop; "
                                   "only a VBlank-only row can lose its V-INT")
 
-    def parse_timing_event(self, path: Path, number: int, line: str, disc_run: bool = False) -> tuple[int, str, str, int] | None:
+    def parse_timing_event(self, path: Path, number: int, line: str, disc_run: bool = False
+                           ) -> tuple[int, str | None, str, int, str, int | None] | None:
         try:
             event = json.loads(line, object_pairs_hook=reject_duplicate_keys)
         except (json.JSONDecodeError, ValueError) as error:
@@ -616,6 +649,23 @@ class Validation:
         if not isinstance(event, dict):
             self.reject(path, f"line {number} must be a JSON object")
             return None
+        if event.get("event") == STAGE_LOAD_COUNT:
+            if not disc_run:
+                self.reject(path, f"line {number} stage-load count requires a Sonic CD run root")
+                return None
+            if set(event) != STAGE_LOAD_COUNT_FIELDS:
+                unknown = sorted(set(event).symmetric_difference(STAGE_LOAD_COUNT_FIELDS))[0]
+                self.reject(path, f"line {number} has unknown or missing field {unknown}")
+                return None
+            for key in ("raw_frame", "ordinal", "routine_zero_count"):
+                if type(event[key]) is not int or not 0 <= event[key] <= (1 << 31) - 1:
+                    self.reject(path, f"line {number} has invalid {key}")
+                    return None
+            fingerprint = event["load_fingerprint"]
+            if not isinstance(fingerprint, str) or not FINGERPRINT.fullmatch(fingerprint):
+                self.reject(path, f"line {number} has invalid load_fingerprint")
+                return None
+            return event["raw_frame"], None, STAGE_LOAD_COUNT, event["ordinal"], fingerprint, event["routine_zero_count"]
         if set(event) != TIMING_FIELDS:
             unknown = sorted(set(event).symmetric_difference(TIMING_FIELDS))[0]
             self.reject(path, f"line {number} has unknown or missing field {unknown}")
@@ -647,7 +697,7 @@ class Validation:
             self.reject(path, f"line {number} has invalid submission_fingerprint")
         if kind in {"kos_decompression_queue", "nemesis_plc_queue"} and boundary != "pre_main_loop":
             self.reject(path, f"line {number} direct completion kind requires pre_main_loop boundary")
-        return raw_frame, boundary, kind, ordinal
+        return raw_frame, boundary, kind, ordinal, event["submission_fingerprint"], None
 
     def validate_interstitial_timing(self, path: Path) -> None:
         content = self.read_text(path)

@@ -13,11 +13,15 @@ namespace OpenGGF.BizHawk.Headless
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
         internal static void Capture(Bk2Movie movie, IGpgxHost host, IScdWordRamReader wordRam,
-            ScdTraceInputs inputs, string date, string output, string runId, bool compress, IReadOnlyDictionary<string, string> stagePrograms, bool titleRun = false, string residentResultsProgram = null)
+            ScdTraceInputs inputs, string date, string output, string runId, bool compress,
+            IReadOnlyDictionary<string, string> stagePrograms, bool titleRun = false, string residentResultsProgram = null,
+            ScdStageLoadInterruptObserver stageLoads = null)
         {
             var segments = new JArray();
             var transitions = new JArray();
-            var readiness = new List<string>();
+            var hardwareTiming = new List<string>();
+            int discOrdinal = 0;
+            int stageLoadOrdinal = 0;
             var resultsTiming = new List<string>();
             int resultsOrdinal = 0;
             SegmentCapture active = null;
@@ -41,8 +45,10 @@ namespace OpenGGF.BizHawk.Headless
                     if (input.Reset || input.Power)
                         throw new InvalidDataException("Sonic CD run movies cannot reset or power cycle.");
                     S1TraceCaptureRunner.ApplyFrame(input, host);
+                    stageLoads?.BeginRow(index);
                     host.Advance();
                     ScdTraceCaptureRunner.RequireCompleted(host, index + 1);
+                    stageLoads?.EndRow();
                     title?.CloseRow(host, index);
 
                     var program = observer.CloseRow(host, out bool completedResults, out var fadeTiming,
@@ -72,7 +78,7 @@ namespace OpenGGF.BizHawk.Headless
                             {
                                 specialIndex = S1Ram.U8(host, ScdSpecialRunObserver.CurrentSpecialStage);
                                 if (specialIndex > 6) throw new InvalidDataException("Invalid native special stage index.");
-                                readiness.Add(ScdDiscWork.Format(index, readiness.Count, ScdDiscWork.Role.RunMMD, stagePrograms["SPMM"]));
+                                hardwareTiming.Add(ScdDiscWork.Format(index, discOrdinal++, ScdDiscWork.Role.RunMMD, stagePrograms["SPMM"]));
                             }
                             AddTransition(transitions, segments.Count, results ? "special_results" : "giant_ring", sourceEnd);
                             excursion = new ScdSpecialRunCapture(output, segments.Count, index, specialIndex, results);
@@ -118,12 +124,27 @@ namespace OpenGGF.BizHawk.Headless
                                 finishedResults = false;
                             }
                             bool levelLoopServiced = active.Sample(input, host);
-                            if (first && (previousStage != null || title != null))
+                            if (first)
                             {
-                                if (!levelLoopServiced)
-                                    throw new InvalidDataException("Destination entry lacks its first level V-INT at BK2 row " + index);
-                                readiness.Add(ScdDiscWork.Format(index, readiness.Count, ScdDiscWork.Role.RunMMD,
-                                    stagePrograms[StageFile(active.Start)]));
+                                bool representedLoad = previousStage != null || title != null || movie.CdRunSaveRam != null;
+                                if (representedLoad || stageLoads != null)
+                                {
+                                    if (!levelLoopServiced)
+                                        throw new InvalidDataException("Destination entry lacks its first level V-INT at BK2 row " + index);
+                                    string identity = stagePrograms[StageFile(active.Start)];
+                                    if (representedLoad)
+                                        hardwareTiming.Add(ScdDiscWork.Format(index, discOrdinal++, ScdDiscWork.Role.RunMMD,
+                                            identity));
+                                    if (stageLoads != null)
+                                    {
+                                        string count = stageLoads.Take(index, stageLoadOrdinal, identity);
+                                        if (representedLoad)
+                                        {
+                                            hardwareTiming.Add(count);
+                                            stageLoadOrdinal++;
+                                        }
+                                    }
+                                }
                             }
                         }
                         else
@@ -165,6 +186,7 @@ namespace OpenGGF.BizHawk.Headless
                 ScdTraceCaptureRunner.RequireCompleted(host, movie.FrameCount);
                 if (active == null || segments.Count == 0)
                     throw new InvalidDataException("The movie must cross a supported stage boundary and end inside its destination.");
+                stageLoads?.VerifyComplete();
                 segments.Add(active.Finish(inputs, date, compress));
             }
             finally
@@ -172,7 +194,7 @@ namespace OpenGGF.BizHawk.Headless
                 excursion?.Dispose();
                 active?.Dispose();
             }
-            WriteTiming(output, ScdDiscWork.FileName, readiness, compress);
+            WriteTiming(output, ScdDiscWork.FileName, hardwareTiming, compress);
             if (resultsTiming.Count != 0)
                 WriteTiming(output, "special_results_setup_timing.jsonl", resultsTiming, compress);
             WriteManifest(output, runId, inputs, segments, transitions);

@@ -79,6 +79,12 @@ namespace OpenGGF.BizHawk.Headless
         {
             if (host == null) throw new ArgumentNullException("host");
             if (wordRam == null) throw new ArgumentNullException("wordRam");
+            var installed = ResolveInstalled(host, wordRam);
+            return new ScdVIntServiceObserver(host, installed.Vector, installed.Handler);
+        }
+
+        internal static (uint Vector, uint Handler) ResolveInstalled(IGpgxHost host, IScdWordRamReader wordRam)
+        {
             uint jumpTo = WordRamLong(wordRam, WordRam2MBase + MmdVIntOffset);
             uint vector = S1Ram.U32(host, Level6TargetRam);
             if (vector != jumpTo)
@@ -93,7 +99,7 @@ namespace OpenGGF.BizHawk.Headless
                     throw new InvalidDataException("0x" + vInterrupt.ToString("X6")
                         + " does not begin with VInterrupt's bset #0,GAIRQ2.");
             }
-            return new ScdVIntServiceObserver(host, jumpTo, vInterrupt);
+            return (jumpTo, vInterrupt);
         }
 
         /// <summary>

@@ -28,6 +28,16 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
         public static void Register(ICollection<TestMain.TestCase> tests)
         {
+            tests.Add(new TestMain.TestCase("Scd stage load counts only routine-zero entries after the last clock store",
+                () => StageLoadCount(1, null)));
+            tests.Add(new TestMain.TestCase("Scd stage load records an explicit zero",
+                () => StageLoadCount(0, null)));
+            tests.Add(new TestMain.TestCase("Scd stage load rejects duplicate entries, wrong identity, and partial clear", () =>
+            {
+                StageLoadCount(1, "duplicate");
+                StageLoadCount(1, "identity");
+                StageLoadCount(1, "clear");
+            }));
             tests.Add(new TestMain.TestCase("ScdDiscWork fingerprints verified ISO identity and operation", DiscWorkCodec));
             tests.Add(new TestMain.TestCase("ScdRunCapture watches TITLEM and qualifies New Game entry", RecordsTitleRun));
             tests.Add(new TestMain.TestCase("ScdRunCapture records adjacent stage spans and re-arms V-INT",
@@ -49,6 +59,70 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("Scd timing payload is compressed even when empty", CompressesEmptyTiming));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects two V-INT entries in one frame", RejectsTwoEntriesInOneFrame));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects a V-INT vector change during recording", RejectsVectorChange));
+        }
+
+        private static void StageLoadCount(int postClear, string fault)
+        {
+            const string fingerprint = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+            var wordRam = new FakeWordRam();
+            byte[] clear = { 0x43, 0xF9, 0x00, 0xFF, 0x16, 0x00, 0x70, 0x00, 0x32, 0x3C,
+                0x02, 0x7F, 0x22, 0xC0, 0x51, 0xC9, 0xFF, 0xFC };
+            clear.CopyTo(wordRam.Bytes, 0x16F0);
+            var program = new ScdStageLoadInterruptObserver.Program(wordRam.Bytes, fingerprint);
+            var host = new FakeS1Host(null);
+            InstallVector(host);
+
+            using (var observer = new ScdStageLoadInterruptObserver(host, wordRam, new[] { program }))
+            {
+                observer.BeginRow(29);
+                host.FireExecuteCallback(0x201000); // Before the clear, not owned by this clock lifetime.
+                host.SetCpuRegister("M68K A1", 0xFF1908);
+                host.FireExecuteCallback(0x2016FC); // First half of the clock clear.
+                observer.EndRow();
+
+                observer.BeginRow(30);
+                host.SetCpuRegister("M68K A1", 0xFF190C);
+                if (fault == "clear")
+                {
+                    host.SetU16(0x190A, 1);
+                    AssertEx.Throws<InvalidDataException>(() => host.FireExecuteCallback(0x2016FC), "zero base");
+                    return;
+                }
+                host.FireExecuteCallback(0x2016FC);
+                if (postClear != 0) host.FireExecuteCallback(0x201000); // After the clear, on the same row.
+                if (fault == "duplicate")
+                {
+                    AssertEx.Throws<InvalidDataException>(() => host.FireExecuteCallback(0x201000), "repeated");
+                    return;
+                }
+                observer.EndRow();
+
+                for (int row = 31; row <= 53; row++)
+                {
+                    observer.BeginRow(row);
+                    host.Ram[ScdRam.VIntRoutine] = (byte)(row == 31 ? 0x0C : 0x12);
+                    host.FireExecuteCallback(0x201000);
+                    observer.EndRow();
+                }
+                observer.BeginRow(54);
+                host.Ram[ScdRam.LevelStarted] = 1;
+                host.Ram[ScdRam.VIntRoutine] = 8;
+                host.FireExecuteCallback(0x201000);
+                observer.EndRow();
+                if (fault == "identity")
+                {
+                    AssertEx.Throws<InvalidDataException>(() => observer.Take(54, 0, fingerprint + "x"), "mismatched");
+                    return;
+                }
+                var record = JObject.Parse(observer.Take(54, 0, fingerprint));
+                AssertEx.Equal("stage_load_interrupt_count", (string)record["event"]);
+                AssertEx.Equal(54, (int)record["raw_frame"]);
+                AssertEx.Equal(0, (int)record["ordinal"]);
+                AssertEx.Equal(fingerprint, (string)record["load_fingerprint"]);
+                AssertEx.Equal(postClear, (int)record["routine_zero_count"]);
+                observer.VerifyComplete();
+                AssertEx.Throws<InvalidDataException>(() => observer.Take(54, 0, fingerprint), "Missing");
+            }
         }
 
         private static void DiscWorkCodec()

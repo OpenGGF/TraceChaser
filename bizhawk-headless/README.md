@@ -779,6 +779,18 @@ uses the destination MMD's ISO extent and byte length, with `RunMMD` as the
 operation variant. Standalone stage captures and the run's initial bootstrap
 continue to use the existing initial-state contract.
 
+For each represented fresh stage load the recorder adds a separate
+`stage_load_interrupt_count` record after the disc readiness edge on the
+first $08 row. It verifies the installed USA stage program before the
+clock clear (Level/Main.asm:178–184, r5/main.asm:159–165, r4/main.asm:146–152,
+common/main.asm:184–190). The long at $FF190A spans two aligned stores.
+The hook at the last store opens the observation window only after validating
+that the high word is clear. The observer counts actual V-INT handler
+entries whose routine is zero and whose stage-started flag is clear. $0C
+graphics waits, $12 fade services and the first $08 stay production-owned.
+The observed count can be zero and uses an ordinal independent of the
+readiness ledger. The recorder exports no absolute clock.
+
 A campaign giant-ring excursion adds two members, `special_stage` with
 `scd_special_stage` and `special_stage_results` with `scd_special_results`.
 They share the entering `special_stage_index`. The recorder observes

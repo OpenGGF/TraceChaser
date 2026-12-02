@@ -356,18 +356,29 @@ class V5ConformanceContractTests(unittest.TestCase):
         from traces.validate_trace_v5 import Validation
         accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"
         manifest = json.loads((accepted / "run_manifest.json").read_text())
-        read, edge, returning = map(json.loads, (accepted / "hardware_timing.jsonl").read_text().splitlines())
+        read, edge, returning, count = map(json.loads, (accepted / "hardware_timing.jsonl").read_text().splitlines())
         edge = {**edge, "ordinal": 0}
         returning = {**returning, "ordinal": 1}
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             path = root / "hardware_timing.jsonl"
             for events, diagnostic in (
-                ([read, {**edge, "ordinal": 1}, {**returning, "ordinal": 2}], None),
-                ([edge, {**returning, "ordinal": 2}], "nonconsecutive ordinal"),
-                ([{**edge, "boundary": "vint_service"}, returning], "matching CD run-root"),
-                ([{**edge, "kind": "scd_stage_load"}, returning], "invalid kind"),
-                ([edge], "missing disc program entry"),
+                ([read, {**edge, "ordinal": 1}, {**returning, "ordinal": 2}, count], None),
+                ([edge, {**returning, "ordinal": 2}, count], "nonconsecutive ordinal"),
+                ([{**edge, "boundary": "vint_service"}, returning, count], "matching CD run-root"),
+                ([{**edge, "kind": "scd_stage_load"}, returning, count], "invalid kind"),
+                ([edge, count], "missing disc program entry"),
+                ([edge, returning], "expected 1 stage-load counts, found 0"),
+                ([edge, count, returning], "events must use canonical ordering"),
+                ([edge, returning, count, {**count, "ordinal": 1}], "expected 1 stage-load counts, found 2"),
+                ([edge, returning, {**count, "ordinal": 1}], "invalid ordinal, row or load window"),
+                ([edge, {**count, "raw_frame": 83}, returning], "invalid ordinal, row or load window"),
+                ([edge, returning, {**count, "routine_zero_count": 13}], "invalid ordinal, row or load window"),
+                ([edge, returning, {**count, "routine_zero_count": 1 << 31}], "invalid routine_zero_count"),
+                ([edge, returning, {**count, "routine_zero_count": True}], "invalid routine_zero_count"),
+                ([edge, returning, {**count, "load_fingerprint": edge["submission_fingerprint"]}],
+                 "disagrees with disc program identity"),
+                ([edge, returning, {**count, "counter": 42}], "unknown or missing field counter"),
             ):
                 with self.subTest(events=events):
                     path.write_text("".join(json.dumps(item) + "\n" for item in events))

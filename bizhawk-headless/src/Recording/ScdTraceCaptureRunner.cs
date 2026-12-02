@@ -270,15 +270,18 @@ namespace OpenGGF.BizHawk.Headless
                 {
                     using (GpgxHost host = GpgxHost.OpenMegaCd(cue, bios, UsaFirmwareId, UsaBiosSha1, movie.SyncSettings))
                     {
-                        var programFingerprints = ScdDiscWork.ReadProgramFingerprints(dataTrack, out var residentResultsProgram);
+                        var programFingerprints = ScdDiscWork.ReadProgramFingerprints(dataTrack, !openingRun,
+                            out var residentResultsProgram, out var initializationPrograms);
                         if (openingRun)
                             ScdOpeningRunCapture.Capture(movie, host, inputs, recordingDate, staging,
                                 Path.GetFileName(output), compress, programFingerprints);
                         else
                         {
                             host.InstallCdRunSaveRam(movie.CdRunSaveRam);
-                            ScdRunCapture.Capture(movie, host, host, inputs, recordingDate, staging,
-                                Path.GetFileName(output), compress, programFingerprints, titleRun, residentResultsProgram);
+                            using (var stageLoads = new ScdStageLoadInterruptObserver(host, host, initializationPrograms))
+                                ScdRunCapture.Capture(movie, host, host, inputs, recordingDate, staging,
+                                    Path.GetFileName(output), compress, programFingerprints, titleRun,
+                                    residentResultsProgram, stageLoads);
                         }
                     }
                     Directory.Move(staging, output);
