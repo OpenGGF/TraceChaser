@@ -37,12 +37,13 @@ INTERSTITIAL_TIMING_FIELDS = frozenset({
     "event", "origin", "after_segment", "after_segment_index", "bk2_frame",
     "boundary", "kind", "ordinal", "submission_fingerprint",
 })
-BOUNDARY_ORDER = {"vint_service": 0, "post_objects": 1, "pre_main_loop": 2, "stage_load_entry": 3}
+BOUNDARY_ORDER = {"vint_service": 0, "post_objects": 1, "pre_main_loop": 2, "disc_program_entry": 3, "disc_data_ready": 4}
+DISC_BOUNDARIES = {"disc_program_entry", "disc_data_ready"}
 KIND_ORDER = {
     "kos_module_queue": 0,
     "kos_decompression_queue": 1,
     "nemesis_plc_queue": 2,
-    "scd_stage_load": 3,
+    "disc_work": 3,
 }
 FINGERPRINT = re.compile(r"sha256:[0-9a-f]{64}\Z")
 # Sonic CD lost-V-INT admission (OpenGGF hardware-timing contract, 2026-11-13):
@@ -265,7 +266,7 @@ class Validation:
             if timing is None:
                 self.reject(path, "Sonic CD run requires recorded disc program readiness")
             else:
-                self.validate_run_stage_readiness(timing, manifest)
+                self.validate_run_disc_work(timing, manifest)
         elif timing is not None:
             self.reject(timing, "stage readiness requires a Sonic CD run manifest")
         results_setup = self.single_payload(path.parent, RESULTS_SETUP_FILE, required=False)
@@ -422,7 +423,7 @@ class Validation:
                     )
                 previous_from = from_segment
 
-    def validate_run_stage_readiness(self, path: Path, manifest: dict[str, Any]) -> None:
+    def validate_run_disc_work(self, path: Path, manifest: dict[str, Any]) -> None:
         if manifest.get("game") != "scd":
             self.reject(path, "stage readiness requires a Sonic CD run manifest")
             return
@@ -490,10 +491,10 @@ class Validation:
             else:
                 spans.append((end, start))
         count = segments[-1]["bk2_frame_offset"] + segments[-1]["trace_frame_count"]
-        self.validate_timing(path, count, spans)
+        self.validate_timing(path, count, (segments[0]["bk2_frame_offset"], spans))
 
     def validate_timing(self, path: Path, frame_count: int,
-                        stage_spans: list[tuple[int, int]] | None = None) -> None:
+                        disc_windows: tuple[int, list[tuple[int, int]]] | None = None) -> None:
         content = self.read_text(path)
         if content is None:
             return
@@ -502,14 +503,14 @@ class Validation:
             return
         previous: tuple[int, int, int, int] | None = None
         initial_errors = len(self.errors)
-        stage_events: list[tuple[int, int]] = []
+        disc_events: list[tuple[int, int, str]] = []
         ordinals: dict[str, int] = {}
         identities: set[tuple[str, int]] = set()
         for number, line in enumerate(content.splitlines(), start=1):
             if not line or line != line.strip():
                 self.reject(path, f"line {number} must be one compact JSON event")
                 continue
-            event = self.parse_timing_event(path, number, line, stage_spans is not None)
+            event = self.parse_timing_event(path, number, line, disc_windows is not None)
             if event is None:
                 continue
             raw_frame, boundary, kind, ordinal = event
@@ -522,20 +523,23 @@ class Validation:
             if kind in ordinals and ordinal <= ordinals[kind]:
                 self.reject(path, f"line {number} ordinal must increase per kind {kind}")
             ordinals[kind] = ordinal
-            ordering = (raw_frame, BOUNDARY_ORDER[boundary], KIND_ORDER[kind], ordinal)
+            ordering = (raw_frame, 0, 0, ordinal) if disc_windows is not None else (
+                raw_frame, BOUNDARY_ORDER[boundary], KIND_ORDER[kind], ordinal)
             if previous is not None and ordering <= previous:
                 self.reject(path, f"line {number} events must use canonical ordering")
             previous = ordering
-            if stage_spans is not None:
-                stage_events.append((ordinal, raw_frame))
-        if stage_spans is None or len(self.errors) != initial_errors:
+            if disc_windows is not None:
+                disc_events.append((ordinal, raw_frame, boundary))
+        if disc_windows is None or len(self.errors) != initial_errors:
             return
-        if len(stage_events) != len(stage_spans):
-            self.reject(path, "expected one stage readiness edge for each run transition")
-            return
-        for index, ((ordinal, raw_frame), (start, end)) in enumerate(zip(stage_events, stage_spans)):
-            if ordinal != index or not start <= raw_frame <= end:
-                self.reject(path, f"stage readiness outside its load phase at ordinal {index}")
+        first_row, required_entries = disc_windows
+        for index, (ordinal, raw_frame, _) in enumerate(disc_events):
+            if ordinal != index or raw_frame < first_row:
+                self.reject(path, f"disc work outside its run window or nonconsecutive ordinal {ordinal}")
+        for start, end in required_entries:
+            if not any(start <= row <= end and boundary == "disc_program_entry"
+                       for _, row, boundary in disc_events):
+                self.reject(path, f"missing disc program entry in [{start}, {end}]")
 
     def validate_vint_service(self, path: Path, physics: Path, frame_count: int) -> None:
         """Grammar plus one structural rule: an event row must repeat the previous
@@ -587,7 +591,7 @@ class Validation:
                 self.reject(path, f"line {number} raw_frame {raw_frame} ran a main loop; "
                                   "only a VBlank-only row can lose its V-INT")
 
-    def parse_timing_event(self, path: Path, number: int, line: str, stage_entry: bool = False) -> tuple[int, str, str, int] | None:
+    def parse_timing_event(self, path: Path, number: int, line: str, disc_run: bool = False) -> tuple[int, str, str, int] | None:
         try:
             event = json.loads(line, object_pairs_hook=reject_duplicate_keys)
         except (json.JSONDecodeError, ValueError) as error:
@@ -608,16 +612,16 @@ class Validation:
             return None
         boundary = event["boundary"]
         if (not isinstance(boundary, str) or boundary not in BOUNDARY_ORDER
-                or not stage_entry and boundary == "stage_load_entry"):
+                or not disc_run and boundary in DISC_BOUNDARIES):
             self.reject(path, f"line {number} has invalid boundary")
             return None
         kind = event["kind"]
-        if not isinstance(kind, str) or kind not in KIND_ORDER or not stage_entry and kind == "scd_stage_load":
+        if not isinstance(kind, str) or kind not in KIND_ORDER or not disc_run and kind == "disc_work":
             self.reject(path, f"line {number} has invalid kind")
             return None
-        stage_kind = kind == "scd_stage_load"
-        if stage_entry != stage_kind or stage_kind != (boundary == "stage_load_entry"):
-            self.reject(path, f"line {number} requires a matching CD run-root stage_load_entry kind and boundary")
+        stage_kind = kind == "disc_work"
+        if disc_run != stage_kind or stage_kind != (boundary in DISC_BOUNDARIES):
+            self.reject(path, f"line {number} requires a matching CD run-root disc_program_entry kind and boundary")
             return None
         ordinal = event["ordinal"]
         if not isinstance(ordinal, int) or isinstance(ordinal, bool) or ordinal < 0:
@@ -726,11 +730,11 @@ class Validation:
             self.reject(path, f"line {number} has invalid bk2_frame")
             return None
         boundary = event["boundary"]
-        if not isinstance(boundary, str) or boundary not in BOUNDARY_ORDER or boundary == "stage_load_entry":
+        if not isinstance(boundary, str) or boundary not in BOUNDARY_ORDER or boundary in DISC_BOUNDARIES:
             self.reject(path, f"line {number} has invalid boundary")
             return None
         kind = event["kind"]
-        if not isinstance(kind, str) or kind not in KIND_ORDER or kind == "scd_stage_load":
+        if not isinstance(kind, str) or kind not in KIND_ORDER or kind == "disc_work":
             self.reject(path, f"line {number} has invalid kind")
             return None
         ordinal = event["ordinal"]

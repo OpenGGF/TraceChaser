@@ -352,31 +352,32 @@ class V5ConformanceContractTests(unittest.TestCase):
             if path.is_file()
         }
 
-    def test_cd_stage_readiness_rejects_invalid_order_identity_and_phase(self):
+    def test_cd_disc_work_validates_mixed_roles_and_rejects_invalid_streams(self):
         from traces.validate_trace_v5 import Validation
         accepted = COMMITTED_PACK / "fixtures" / "accept-cd-entry"
         manifest = json.loads((accepted / "run_manifest.json").read_text())
-        edge, returning = map(json.loads, (accepted / "hardware_timing.jsonl").read_text().splitlines())
-        results_edge = {**edge, "ordinal": 1, "raw_frame": 25}
+        read, edge, returning = map(json.loads, (accepted / "hardware_timing.jsonl").read_text().splitlines())
+        edge = {**edge, "ordinal": 0}
+        returning = {**returning, "ordinal": 1}
         with tempfile.TemporaryDirectory() as scratch:
             root = Path(scratch)
             path = root / "hardware_timing.jsonl"
-            for events, message in (
-                ([{**edge, "raw_frame": 5}, returning], "stage readiness outside its load phase at ordinal 0"),
-                ([edge, {**returning, "ordinal": 2}], "stage readiness outside its load phase at ordinal 1"),
-                ([{**edge, "boundary": "vint_service"}, returning], "matching CD run-root stage_load_entry"),
-                ([edge, {**edge, "raw_frame": 14, "ordinal": 1}], "events must use canonical ordering"),
-                ([edge, results_edge, {**returning, "ordinal": 2}],
-                 "expected one stage readiness edge for each run transition"),
-                ([edge, results_edge], "stage readiness outside its load phase at ordinal 1"),
-                ([], "expected one stage readiness edge for each run transition"),
+            for events, diagnostic in (
+                ([read, {**edge, "ordinal": 1}, {**returning, "ordinal": 2}], None),
+                ([edge, {**returning, "ordinal": 2}], "nonconsecutive ordinal"),
+                ([{**edge, "boundary": "vint_service"}, returning], "matching CD run-root"),
+                ([{**edge, "kind": "scd_stage_load"}, returning], "invalid kind"),
+                ([edge], "missing disc program entry"),
             ):
                 with self.subTest(events=events):
-                    path.write_text("".join(json.dumps(event) + "\n" for event in events))
+                    path.write_text("".join(json.dumps(item) + "\n" for item in events))
                     validator = Validation(root)
-                    validator.validate_run_stage_readiness(path, manifest)
-                    self.assertEqual(1, len(validator.errors))
-                    self.assertIn(message, validator.errors[0])
+                    validator.validate_run_disc_work(path, manifest)
+                    if diagnostic is None:
+                        self.assertEqual([], validator.errors)
+                    else:
+                        self.assertTrue(any(diagnostic in failure for failure in validator.errors),
+                                        validator.errors)
 
     def test_cd_special_fade_rejects_inactive_order_and_handler(self):
         from traces.validate_trace_v5 import FADE_TIMING_FILE, Validation
@@ -433,7 +434,7 @@ class V5ConformanceContractTests(unittest.TestCase):
         manifest["segments"][2]["special_stage_index"] = 1
         path = accepted / "hardware_timing.jsonl"
         validator = Validation(accepted)
-        validator.validate_run_stage_readiness(path, manifest)
+        validator.validate_run_disc_work(path, manifest)
         self.assertEqual(1, len(validator.errors))
         self.assertIn("special results must retain the entering stage identity", validator.errors[0])
 
