@@ -32,11 +32,11 @@ S3K_SPECIAL_CONSUMER = (
     "com.openggf.game.sonic3k.specialstage.S3kSpecialStageTraceData.load"
 )
 VINT_CONSUMER = "com.openggf.trace.timing.VIntServiceTimingStreamLoader.load"
-STAGE_READINESS_CONSUMER = "com.openggf.trace.timing.HardwareTimingStreamLoader.loadStageEntries"
+DISC_WORK_CONSUMER = "com.openggf.trace.timing.HardwareTimingStreamLoader.loadDiscWork"
 RUN_CONSUMER = "com.openggf.trace.TraceRunManifest.load+validate"
 CONSUMER_ENTRIES = frozenset({
     LEVEL_CONSUMER, S1_SPECIAL_CONSUMER, S2_SPECIAL_CONSUMER,
-    S3K_SPECIAL_CONSUMER, RUN_CONSUMER, VINT_CONSUMER, STAGE_READINESS_CONSUMER,
+    S3K_SPECIAL_CONSUMER, RUN_CONSUMER, VINT_CONSUMER, DISC_WORK_CONSUMER,
 })
 FINGERPRINT_A = "sha256:" + "a" * 64
 FINGERPRINT_B = "sha256:" + "b" * 64
@@ -293,7 +293,7 @@ def _cases() -> list[Case]:
         _accepted_run_case(),
     ]
     cases.extend(_scd_vint_cases())
-    cases.append(_accepted_stage_readiness_case())
+    cases.append(_accepted_disc_work_case())
     cases.extend([
         _reject_metadata_case("reject-schema", "trace_schema", 4,
                               "metadata-envelope",
@@ -447,7 +447,7 @@ def _scd_vint_cases() -> list[Case]:
     ]
 
 
-def _accepted_stage_readiness_case() -> Case:
+def _accepted_disc_work_case() -> Case:
     segments = [
         {"dir": f"seg{index}", "kind": "level", "trace_profile": "scd_stage",
          "bk2_frame_offset": index * 10 + 5, "trace_frame_count": 1,
@@ -490,12 +490,15 @@ def _accepted_stage_readiness_case() -> Case:
         *({**identity, "event": "results_setup_lag", "raw_frame": row, "handler": "vint_lag"}
           for row in results_rows),
         {**identity, "event": "results_setup_end", "raw_frame": results_end, "handler": "vint_results"})
-    events = [_timing(raw, "stage_load_entry", "scd_stage_load", index, fingerprint)
-              for index, (raw, fingerprint) in enumerate(((15, FINGERPRINT_A), (84, FINGERPRINT_B)))]
-    # The two-edge synthetic vector is plain so the pack is byte-identical
-    # across zlib versions. Real capture still publishes deterministic gzip.
+    events = [
+        _timing(15, "disc_data_ready", "disc_work", 0, FINGERPRINT_C),
+        _timing(15, "disc_program_entry", "disc_work", 1, FINGERPRINT_A),
+        _timing(84, "disc_program_entry", "disc_work", 2, FINGERPRINT_B),
+    ]
+    # The synthetic vector is plain so the pack is byte-identical across zlib versions.
+    # Real capture still publishes deterministic gzip.
     files["hardware_timing.jsonl"] = _timing_bytes(*events)
-    return Case("accept-cd-entry", ("hardware-kind",), STAGE_READINESS_CONSUMER, files,
+    return Case("accept-cd-entry", ("hardware-kind",), DISC_WORK_CONSUMER, files,
                 {"edges": [{key: value for key, value in edge.items() if key != "event"} for edge in events],
                  "lag_rows": lag_rows, "results_setup": [results_rows, results_end, FINGERPRINT_C]})
 
@@ -892,7 +895,7 @@ def _normalize_case(root: Path, consumer_entry: str) -> dict[str, Any]:
             "member_order": [segment["dir"] for segment in manifest["segments"]],
         }
 
-    if consumer_entry == STAGE_READINESS_CONSUMER:
+    if consumer_entry == DISC_WORK_CONSUMER:
         events = _read_jsonl(_single(root, "hardware_timing.jsonl"))
         fade = _read_jsonl(_single(root / "special", FADE_TIMING_FILE))
         setup = _read_jsonl(_single(root, RESULTS_SETUP_FILE))

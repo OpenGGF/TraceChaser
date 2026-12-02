@@ -9,19 +9,21 @@ using Newtonsoft.Json.Linq;
 
 namespace OpenGGF.BizHawk.Headless
 {
-    /// <summary>V5 readiness for the disk-backed program admitted to its first level loop.</summary>
-    internal static class ScdStageReadiness
+    /// <summary>Canonical readiness codec for independently identified disc work.</summary>
+    internal static class ScdDiscWork
     {
         internal const string FileName = "hardware_timing.jsonl";
 
-        internal static string Format(int rawFrame, int ordinal, string fingerprint)
+        internal enum Role { RunMMD, StreamStart, FileRead }
+
+        internal static string Format(int rawFrame, int ordinal, Role role, string fingerprint)
         {
             return new JObject
             {
                 ["event"] = "hardware_work_completed",
                 ["raw_frame"] = rawFrame,
-                ["boundary"] = "stage_load_entry",
-                ["kind"] = "scd_stage_load",
+                ["boundary"] = role == Role.RunMMD ? "disc_program_entry" : "disc_data_ready",
+                ["kind"] = "disc_work",
                 ["ordinal"] = ordinal,
                 ["submission_fingerprint"] = fingerprint
             }.ToString(Formatting.None);
@@ -29,8 +31,9 @@ namespace OpenGGF.BizHawk.Headless
 
         // The verified USA MODE1/2352 track stores the ISO root directory and all MMDs
         // in track 1. Match the IPX RunMMD file identity, not any sampled gameplay datum.
-        internal static Dictionary<string, string> ReadProgramFingerprints(string dataTrack)
+        internal static Dictionary<string, string> ReadProgramFingerprints(string dataTrack, out string residentResultsProgram)
         {
+            residentResultsProgram = null;
             using (var track = new BinaryReader(File.OpenRead(dataTrack)))
             {
                 byte[] pvd = ReadSector(track, 16);
@@ -50,8 +53,11 @@ namespace OpenGGF.BizHawk.Headless
                         string name = Encoding.ASCII.GetString(sector, entry + 33, sector[entry + 32]);
                         if (name != "SPMM__.MMD;1" && !Regex.IsMatch(name, @"^R[1-8][1-3][A-D]__\.MMD;1$"))
                             continue;
-                        result.Add(name.Substring(0, 4), Fingerprint(ReadInt(sector, entry + 2),
-                            ReadInt(sector, entry + 10)));
+                        int extent = ReadInt(sector, entry + 2);
+                        int lengthBytes = ReadInt(sector, entry + 10);
+                        result.Add(name.Substring(0, 4), Fingerprint(extent, lengthBytes, Role.RunMMD));
+                        if (name == "SPMM__.MMD;1")
+                            residentResultsProgram = EncodeFingerprint("SCD_STAGE_LOAD", extent, lengthBytes, "RunMMD");
                     }
                 }
                 return result;
@@ -81,17 +87,22 @@ namespace OpenGGF.BizHawk.Headless
         }
 
         // HardwareSubmissionFingerprint's length-prefixed UTF-8, big-endian integers.
-        private static string Fingerprint(int extent, int size)
+        internal static string Fingerprint(int extent, int size, Role role)
+        {
+            return EncodeFingerprint("DISC_WORK", extent, size, role.ToString());
+        }
+
+        private static string EncodeFingerprint(string domain, int extent, int size, string role)
         {
             using (var payload = new MemoryStream())
             using (var hash = SHA256.Create())
             {
-                WriteString(payload, "SCD_STAGE_LOAD");
+                WriteString(payload, domain);
                 WriteInt(payload, extent);
                 WriteInt(payload, size);
                 WriteInt(payload, 0);
                 WriteInt(payload, 0);
-                WriteString(payload, "RunMMD");
+                WriteString(payload, role);
                 WriteInt(payload, 0);
                 return "sha256:" + BitConverter.ToString(hash.ComputeHash(payload.ToArray()))
                     .Replace("-", "").ToLowerInvariant();

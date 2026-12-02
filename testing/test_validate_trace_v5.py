@@ -115,8 +115,8 @@ class ValidateTraceV5Tests(unittest.TestCase):
         (title / "metadata.json").write_text(json.dumps(metadata))
         (title / "physics.csv").write_text("frame,vint_counter,vint_routine\n0,1,0\n1,1,-1\n2,2,4\n")
         (self.root / "hardware_timing.jsonl").write_text(json.dumps({
-            "event": "hardware_work_completed", "raw_frame": 20, "kind": "scd_stage_load",
-            "ordinal": 0, "boundary": "stage_load_entry", "submission_fingerprint": FINGERPRINT}) + "\n")
+            "event": "hardware_work_completed", "raw_frame": 20, "kind": "disc_work",
+            "ordinal": 0, "boundary": "disc_program_entry", "submission_fingerprint": FINGERPRINT}) + "\n")
         timing = title / "title_lag_timing.jsonl"
         for row in (1, 0, 2):
             with self.subTest(row=row):

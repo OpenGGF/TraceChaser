@@ -753,7 +753,7 @@ Present entry in the following round after its predecessor’s boss returns.
 program change (IPX `RunLevel`, `src/CD Initial Program/IPX.asm:549-591`).
 The manifest describes where comparisons are present. It carries no gap
 lag census or destination save fields. The run-root
-`hardware_timing.jsonl.gz` records one `scd_stage_load` completion for each
+`hardware_timing.jsonl.gz` records one `disc_work` completion for each
 disc program load, in absolute zero-based BK2 rows. The existing stage V-INT observer
 qualifies the first destination interrupt by observing routine $08, the
 `Level_MainLoop` VSync (Level/Main.asm:333–335). The recorder rejects a
