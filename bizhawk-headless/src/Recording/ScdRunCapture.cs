@@ -13,7 +13,7 @@ namespace OpenGGF.BizHawk.Headless
         private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
         internal static void Capture(Bk2Movie movie, IGpgxHost host, IScdWordRamReader wordRam,
-            ScdTraceInputs inputs, string date, string output, string runId, bool compress, IReadOnlyDictionary<string, string> stagePrograms, bool titleRun = false)
+            ScdTraceInputs inputs, string date, string output, string runId, bool compress, IReadOnlyDictionary<string, string> stagePrograms, bool titleRun = false, string residentResultsProgram = null)
         {
             var segments = new JArray();
             var transitions = new JArray();
@@ -49,7 +49,8 @@ namespace OpenGGF.BizHawk.Headless
                         out bool setupLag, out bool setupEnd);
                     if (setupLag || setupEnd)
                     {
-                        var fingerprint = ScdStageReadiness.ResultsSetupFingerprint(stagePrograms["SPMM"]);
+                        var fingerprint = ScdDiscWork.ResultsSetupFingerprint(residentResultsProgram ??
+                            throw new InvalidDataException("Missing resident SPMM results identity"));
                         if (setupLag) resultsTiming.Add(FormatResultsTiming(index, resultsOrdinal, fingerprint, false));
                         if (setupEnd) resultsTiming.Add(FormatResultsTiming(index, resultsOrdinal++, fingerprint, true));
                     }
@@ -71,7 +72,7 @@ namespace OpenGGF.BizHawk.Headless
                             {
                                 specialIndex = S1Ram.U8(host, ScdSpecialRunObserver.CurrentSpecialStage);
                                 if (specialIndex > 6) throw new InvalidDataException("Invalid native special stage index.");
-                                readiness.Add(ScdStageReadiness.Format(index, readiness.Count, stagePrograms["SPMM"]));
+                                readiness.Add(ScdDiscWork.Format(index, readiness.Count, ScdDiscWork.Role.RunMMD, stagePrograms["SPMM"]));
                             }
                             AddTransition(transitions, segments.Count, results ? "special_results" : "giant_ring", sourceEnd);
                             excursion = new ScdSpecialRunCapture(output, segments.Count, index, specialIndex, results);
@@ -121,7 +122,7 @@ namespace OpenGGF.BizHawk.Headless
                             {
                                 if (!levelLoopServiced)
                                     throw new InvalidDataException("Destination entry lacks its first level V-INT at BK2 row " + index);
-                                readiness.Add(ScdStageReadiness.Format(index, readiness.Count,
+                                readiness.Add(ScdDiscWork.Format(index, readiness.Count, ScdDiscWork.Role.RunMMD,
                                     stagePrograms[StageFile(active.Start)]));
                             }
                         }
@@ -171,7 +172,7 @@ namespace OpenGGF.BizHawk.Headless
                 excursion?.Dispose();
                 active?.Dispose();
             }
-            WriteTiming(output, ScdStageReadiness.FileName, readiness, compress);
+            WriteTiming(output, ScdDiscWork.FileName, readiness, compress);
             if (resultsTiming.Count != 0)
                 WriteTiming(output, "special_results_setup_timing.jsonl", resultsTiming, compress);
             var manifest = new JObject

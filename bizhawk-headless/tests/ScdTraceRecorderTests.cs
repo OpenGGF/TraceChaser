@@ -28,6 +28,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
         public static void Register(ICollection<TestMain.TestCase> tests)
         {
+            tests.Add(new TestMain.TestCase("ScdDiscWork fingerprints verified ISO identity and operation", DiscWorkCodec));
             tests.Add(new TestMain.TestCase("ScdRunCapture watches TITLEM and qualifies New Game entry", RecordsTitleRun));
             tests.Add(new TestMain.TestCase("ScdRunCapture records adjacent stage spans and re-arms V-INT",
                 () => RecordsStageRun(false)));
@@ -48,6 +49,28 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("Scd timing payload is compressed even when empty", CompressesEmptyTiming));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects two V-INT entries in one frame", RejectsTwoEntriesInOneFrame));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects a V-INT vector change during recording", RejectsVectorChange));
+        }
+
+        private static void DiscWorkCodec()
+        {
+            const int extent = 952;
+            const int length = 262144;
+            string program = ScdDiscWork.Fingerprint(extent, length, ScdDiscWork.Role.RunMMD);
+            AssertEx.Equal("sha256:2c343623c57398d1814695f3d953ee2648a23eeb4b727607e7b7f26604fba2e6", program);
+            string stream = ScdDiscWork.Fingerprint(extent, length, ScdDiscWork.Role.StreamStart);
+            string read = ScdDiscWork.Fingerprint(extent, length, ScdDiscWork.Role.FileRead);
+            AssertEx.Equal(3, new[] { program, stream, read }.Distinct().Count());
+            var first = JObject.Parse(ScdDiscWork.Format(12, 0, ScdDiscWork.Role.StreamStart, stream));
+            var second = JObject.Parse(ScdDiscWork.Format(12, 1, ScdDiscWork.Role.RunMMD, program));
+            AssertEx.Equal("disc_work", (string)first["kind"]);
+            AssertEx.Equal("disc_data_ready", (string)first["boundary"]);
+            AssertEx.Equal("disc_program_entry", (string)second["boundary"]);
+            AssertEx.Equal(12, (int)first["raw_frame"]);
+            AssertEx.Equal(12, (int)second["raw_frame"]);
+            AssertEx.Equal(0, (int)first["ordinal"]);
+            AssertEx.Equal(1, (int)second["ordinal"]);
+            AssertEx.Equal(stream, (string)first["submission_fingerprint"]);
+            AssertEx.Equal(program, (string)second["submission_fingerprint"]);
         }
 
         private static void RecordsTitleRun()
@@ -93,7 +116,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 AssertEx.Equal(3, (int)manifest["segments"][0]["trace_frame_count"]);
                 AssertEx.Equal("new_game", (string)manifest["transitions"][0]["entry_kind"]);
                 AssertEx.Equal(4, (int)manifest["transitions"][0]["mode_change_bk2_frame"]);
-                var edge = JObject.Parse(File.ReadAllText(Path.Combine(output, ScdStageReadiness.FileName)));
+                var edge = JObject.Parse(File.ReadAllText(Path.Combine(output, ScdDiscWork.FileName)));
                 AssertEx.Equal(5, (int)edge["raw_frame"]);
                 AssertEx.Equal(fingerprint, (string)edge["submission_fingerprint"]);
                 AssertEx.Equal("{\"event\":\"title_lag\",\"raw_frame\":1,\"handler\":\"vint_lag\"}\n",
@@ -148,11 +171,11 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 }
                 capture();
                 AssertEx.Equal(9, host.CompletedFrame);
-                var edge = JObject.Parse(File.ReadAllText(Path.Combine(output, ScdStageReadiness.FileName)));
+                var edge = JObject.Parse(File.ReadAllText(Path.Combine(output, ScdDiscWork.FileName)));
                 AssertEx.Equal(7, (int)edge["raw_frame"]);
                 AssertEx.Equal(0, (int)edge["ordinal"]);
-                AssertEx.Equal("scd_stage_load", (string)edge["kind"]);
-                AssertEx.Equal("stage_load_entry", (string)edge["boundary"]);
+                AssertEx.Equal("disc_work", (string)edge["kind"]);
+                AssertEx.Equal("disc_program_entry", (string)edge["boundary"]);
                 AssertEx.Equal(fingerprint, (string)edge["submission_fingerprint"]);
                 var manifest = JObject.Parse(File.ReadAllText(Path.Combine(output, "run_manifest.json")));
                 var segments = (JArray)manifest["segments"];
@@ -244,7 +267,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
             {
                 WithMovie(64, movie =>
                     ScdRunCapture.Capture(movie, host, wordRam, Inputs(), "2026-12-01", output, "test", false,
-                        new Dictionary<string, string> { ["SPMM"] = fingerprint, ["R12A"] = fingerprint }));
+                        new Dictionary<string, string> { ["SPMM"] = fingerprint, ["R12A"] = fingerprint },
+                        residentResultsProgram: fingerprint));
                 var manifest = JObject.Parse(File.ReadAllText(Path.Combine(output, "run_manifest.json")));
                 var segments = (JArray)manifest["segments"];
                 AssertEx.Equal("level,special_stage,special_stage_results,level",
@@ -253,7 +277,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 AssertEx.Equal("2,27,2,2", string.Join(",", segments.Select(s => (int)s["trace_frame_count"])));
                 AssertEx.Equal("giant_ring,special_results,stage_exit",
                     string.Join(",", manifest["transitions"].Select(t => (string)t["entry_kind"])));
-                var edges = File.ReadLines(Path.Combine(output, ScdStageReadiness.FileName)).Select(JObject.Parse);
+                var edges = File.ReadLines(Path.Combine(output, ScdDiscWork.FileName)).Select(JObject.Parse);
                 AssertEx.Equal("4,62", string.Join(",", edges.Select(e => (int)e["raw_frame"])));
                 var timing = File.ReadAllLines(Path.Combine(output, "001-special", "special_stage_fade_timing.jsonl"));
                 AssertEx.Equal(2, timing.Length);
