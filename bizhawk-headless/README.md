@@ -747,7 +747,12 @@ stream-progress records.
 
 Use `--scd-run` in place of `--scd-trace` with the same explicit USA
 CUE, BIOS, movie, output and repository-root arguments. The movie must be
-power-on, cross a supported boundary and end inside a stage. The recorder
+power-on, cross a supported boundary and end inside a stage. USA Sonic CD
+runs can start with BizHawk 2.11 GPGX internal backup RAM in the BK2.
+The movie must declare `StartsFromSaveRam True` and contain one
+`MovieSaveRam.bin` of 532,480 bytes with the stock empty external volume.
+The producer records the member SHA-256 as `source_bk2_saveram_sha256`
+in stage metadata and installs the image before frame zero. The recorder
 advances one native core in movie order. It arms each segment just before
 `Level_MainLoop` iteration 1 and records every physical BK2 row that still
 belongs to the stage, including observed lag and lost V-INTs. Each new stage

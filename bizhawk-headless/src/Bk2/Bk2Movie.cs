@@ -21,6 +21,7 @@ namespace OpenGGF.BizHawk.Headless
         public string GameName { get; internal set; }
         public string Sha1 { get; internal set; }
         public int FrameCount { get; internal set; }
+        internal byte[] CdRunSaveRam { get; set; }
         public GPGX.GPGXSyncSettings SyncSettings { get; internal set; }
 
         public IEnumerable<Bk2Frame> OpenFrameStream()

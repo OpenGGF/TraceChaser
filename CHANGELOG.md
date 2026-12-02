@@ -7,6 +7,7 @@
 - Capture Sonic CD boss clears into the next round and record disc-work readiness at the first serviced destination V-INT.
 - Use one V5 run-root `disc_work` format for verified ISO-backed program
   entry and data readiness, with one run-local ordinal sequence.
+- Capture USA Sonic CD continuous runs anchored to BizHawk internal backup RAM.
 
 - Record serviced Sonic CD special-stage entry fade lag in a dedicated V5
   companion. The run observer qualifies the installed `VInt_Lag` branch and
