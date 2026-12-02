@@ -52,6 +52,7 @@ namespace OpenGGF.BizHawk.Headless
         private readonly IDisposable hook;
         private int entries;
         private int levelLoopEntries;
+        private bool nonDemoRoutine;
         private bool disposed;
 
         private ScdVIntServiceObserver(IGpgxHost host, uint jumpTo, uint vInterrupt)
@@ -62,8 +63,9 @@ namespace OpenGGF.BizHawk.Headless
             hook = host.RegisterExecuteCallback(vInterrupt, () =>
             {
                 entries++;
-                if (S1Ram.U8(host, ScdRam.VIntRoutine) == 8)
-                    levelLoopEntries++;
+                int routine = S1Ram.U8(host, ScdRam.VIntRoutine);
+                if (routine == 8) levelLoopEntries++;
+                else if (routine != 0) nonDemoRoutine = true;
             });
         }
 
@@ -108,13 +110,15 @@ namespace OpenGGF.BizHawk.Headless
         /// </summary>
         public string CloseRow(int row) => CloseRow(row, out _);
 
-        internal string CloseRow(int row, out bool levelLoopServiced)
+        internal string CloseRow(int row, out bool levelLoopServiced, bool demoRow = false)
         {
             if (disposed) throw new ObjectDisposedException("ScdVIntServiceObserver");
             uint vector = S1Ram.U32(host, Level6TargetRam);
             if (vector != jumpTo)
                 throw new InvalidDataException("The V-INT vector changed to 0x" + vector.ToString("X6")
                     + " during trace row " + row + ".");
+            if (demoRow && nonDemoRoutine)
+                throw new InvalidDataException("Unexpected demo V-INT routine on stage row " + row);
             int observed = entries;
             levelLoopServiced = levelLoopEntries == 1;
             DiscardFrame();
@@ -129,6 +133,7 @@ namespace OpenGGF.BizHawk.Headless
         {
             entries = 0;
             levelLoopEntries = 0;
+            nonDemoRoutine = false;
         }
 
         public static string FormatEvent(int row)

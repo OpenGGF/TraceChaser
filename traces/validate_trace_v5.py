@@ -440,6 +440,8 @@ class Validation:
             return
         opening = (len(transitions) == 1 and isinstance(transitions[0], dict)
                    and transitions[0].get("entry_kind") == "opening_return")
+        attract = [edge.get("entry_kind") if isinstance(edge, dict) else None
+                   for edge in transitions] == ["opening_return", "demo_entry", "demo_return"]
         profiles = {"level": "scd_stage", "title_screen": "scd_title", "special_stage": "scd_special_stage",
                     "special_stage_results": "scd_special_results"}
         for index, seg in enumerate(segments):
@@ -456,7 +458,7 @@ class Validation:
                     self.reject(path, "invalid Sonic CD level identity")
                     return
             elif seg["kind"] == "title_screen":
-                if (index != 0 and not opening
+                if (index != 0 and not (opening or attract)
                         or any(field in seg for field in ("stage_file", "zone_id", "act", "special_stage_index"))):
                     self.reject(path, "invalid Sonic CD title identity")
                     return
@@ -467,12 +469,14 @@ class Validation:
                 return
         kinds = [member["kind"] for member in segments]
         if (opening and kinds != ["title_screen", "title_screen"]
-                or not opening and (kinds[0] not in ("level", "title_screen") or kinds[-1] != "level")):
+                or attract and kinds != ["title_screen", "title_screen", "level", "title_screen"]
+                or not (opening or attract) and (kinds[0] not in ("level", "title_screen") or kinds[-1] != "level")):
             self.reject(path, "invalid Sonic CD program endpoints")
             return
         expected_kinds = {
             ("title_screen", "title_screen"): ("opening_return",),
-            ("title_screen", "level"): ("new_game",),
+            ("title_screen", "level"): ("demo_entry",) if attract else ("new_game",),
+            ("level", "title_screen"): ("demo_return",) if attract else (),
             ("level", "level"): ("level_advance", "time_warp"),
             ("level", "special_stage"): ("giant_ring",),
             ("special_stage", "special_stage_results"): ("special_results",),
@@ -508,6 +512,9 @@ class Validation:
             if edge["entry_kind"] == "new_game" and destination["stage_file"] != "R11A":
                 self.reject(path, "Sonic CD New Game must enter R11A")
                 return
+            if attract and edge["entry_kind"] == "demo_entry" and destination["stage_file"] != "DEMO11A":
+                self.reject(path, "Sonic CD attract demo must enter DEMO11A")
+                return
             if edge["entry_kind"] == "special_results":
                 if source["special_stage_index"] != destination["special_stage_index"]:
                     self.reject(path, "special results must retain the entering stage identity")
@@ -518,7 +525,7 @@ class Validation:
                 load_windows.append((end, start))
         count = segments[-1]["bk2_frame_offset"] + segments[-1]["trace_frame_count"]
         self.validate_timing(path, count, (first["bk2_frame_offset"], spans),
-                             opening_window=spans[0] if opening else None, load_windows=tuple(load_windows))
+                             opening_window=spans[0] if opening or attract else None, load_windows=tuple(load_windows))
 
     def validate_timing(self, path: Path, frame_count: int,
                         disc_windows: tuple[int, list[tuple[int, int]]] | None = None,
@@ -571,8 +578,11 @@ class Validation:
         if opening_window is not None:
             source_end, returning = opening_window
             expected = ("disc_program_entry", "disc_data_ready", "disc_program_entry")
+            tail = required_entries[1:]
+            expected += ("disc_program_entry",) * len(tail)
             if (tuple(boundary for _, _, boundary, _ in disc_events) != expected
-                    or not source_end <= disc_events[0][1] < disc_events[1][1] < disc_events[2][1] == returning):
+                    or not source_end <= disc_events[0][1] < disc_events[1][1] < disc_events[2][1] == returning
+                    or any(observed[1] != end for observed, (_, end) in zip(disc_events[3:], tail))):
                 self.reject(path, "opening run requires OPEN_M, first OPN.STM bank and returning TITLEM services in order")
         else:
             for start, end in required_entries:
