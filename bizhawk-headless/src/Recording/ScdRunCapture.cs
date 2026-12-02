@@ -175,6 +175,12 @@ namespace OpenGGF.BizHawk.Headless
             WriteTiming(output, ScdDiscWork.FileName, readiness, compress);
             if (resultsTiming.Count != 0)
                 WriteTiming(output, "special_results_setup_timing.jsonl", resultsTiming, compress);
+            WriteManifest(output, runId, inputs, segments, transitions);
+        }
+
+        internal static void WriteManifest(string output, string runId, ScdTraceInputs inputs,
+            JArray segments, JArray transitions)
+        {
             var manifest = new JObject
             {
                 ["trace_schema"] = TraceContract.Schema,
@@ -211,7 +217,7 @@ namespace OpenGGF.BizHawk.Headless
             File.Delete(path);
         }
 
-        private static void AddTransition(JArray transitions, int destination, string kind, int sourceEnd)
+        internal static void AddTransition(JArray transitions, int destination, string kind, int sourceEnd)
         {
             transitions.Add(new JObject
             {

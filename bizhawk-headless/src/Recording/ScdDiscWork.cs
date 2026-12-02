@@ -51,11 +51,22 @@ namespace OpenGGF.BizHawk.Headless
                         if (length < 34 || entry + length > sector.Length || sector[entry + 32] > length - 33)
                             throw new InvalidDataException("Malformed ISO 9660 directory record.");
                         string name = Encoding.ASCII.GetString(sector, entry + 33, sector[entry + 32]);
-                        if (name != "SPMM__.MMD;1" && !Regex.IsMatch(name, @"^R[1-8][1-3][A-D]__\.MMD;1$"))
-                            continue;
+                        string identity;
+                        Role role = Role.RunMMD;
+                        switch (name)
+                        {
+                            case "OPEN_M.MMD;1": identity = "OPEN_M"; break;
+                            case "TITLEM.MMD;1": identity = "TITLEM"; break;
+                            case "OPN.STM;1": identity = "OPN.STM"; role = Role.StreamStart; break;
+                            default:
+                                if (name != "SPMM__.MMD;1" && !Regex.IsMatch(name, @"^R[1-8][1-3][A-D]__\.MMD;1$"))
+                                    continue;
+                                identity = name.Substring(0, 4);
+                                break;
+                        }
                         int extent = ReadInt(sector, entry + 2);
                         int lengthBytes = ReadInt(sector, entry + 10);
-                        result.Add(name.Substring(0, 4), Fingerprint(extent, lengthBytes, Role.RunMMD));
+                        result.Add(identity, Fingerprint(extent, lengthBytes, role));
                         if (name == "SPMM__.MMD;1")
                             residentResultsProgram = EncodeFingerprint("SCD_STAGE_LOAD", extent, lengthBytes, "RunMMD");
                     }
