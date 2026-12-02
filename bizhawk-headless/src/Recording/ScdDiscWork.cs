@@ -31,9 +31,12 @@ namespace OpenGGF.BizHawk.Headless
 
         // The verified USA MODE1/2352 track stores the ISO root directory and all MMDs
         // in track 1. Match the IPX RunMMD file identity, not any sampled gameplay datum.
-        internal static Dictionary<string, string> ReadProgramFingerprints(string dataTrack, out string residentResultsProgram)
+        internal static Dictionary<string, string> ReadProgramFingerprints(string dataTrack,
+            bool observeStageLoads, out string residentResultsProgram,
+            out List<ScdStageLoadInterruptObserver.Program> initializationPrograms)
         {
             residentResultsProgram = null;
+            initializationPrograms = new List<ScdStageLoadInterruptObserver.Program>();
             using (var track = new BinaryReader(File.OpenRead(dataTrack)))
             {
                 byte[] pvd = ReadSector(track, 16);
@@ -53,20 +56,37 @@ namespace OpenGGF.BizHawk.Headless
                         string name = Encoding.ASCII.GetString(sector, entry + 33, sector[entry + 32]);
                         string identity;
                         Role role = Role.RunMMD;
+                        bool stage = false;
                         switch (name)
                         {
                             case "OPEN_M.MMD;1": identity = "OPEN_M"; break;
                             case "TITLEM.MMD;1": identity = "TITLEM"; break;
                             case "OPN.STM;1": identity = "OPN.STM"; role = Role.StreamStart; break;
                             default:
-                                if (name != "SPMM__.MMD;1" && !Regex.IsMatch(name, @"^R[1-8][1-3][A-D]__\.MMD;1$"))
-                                    continue;
-                                identity = name.Substring(0, 4);
+                                if (name == "SPMM__.MMD;1")
+                                {
+                                    identity = "SPMM";
+                                    break;
+                                }
+                                stage = Regex.IsMatch(name, @"^(?:R[1-8][1-3][A-D]__|DEMO(?:11A|43C|82A))\.MMD;1$");
+                                if (!stage) continue;
+                                identity = name.Substring(0, name[0] == 'R' ? 4 : 7);
                                 break;
                         }
                         int extent = ReadInt(sector, entry + 2);
                         int lengthBytes = ReadInt(sector, entry + 10);
-                        result.Add(identity, Fingerprint(extent, lengthBytes, role));
+                        string fingerprint = Fingerprint(extent, lengthBytes, role);
+                        result.Add(identity, fingerprint);
+                        if (stage && observeStageLoads)
+                        {
+                            const int sectorSize = 2048;
+                            int prefixLength = ScdStageLoadInterruptObserver.CodeOffset + ScdStageLoadInterruptObserver.CodeBytes;
+                            if (lengthBytes < prefixLength) throw new InvalidDataException("Stage code extent is truncated.");
+                            var prefix = new byte[prefixLength];
+                            for (int offsetInFile = 0; offsetInFile < prefixLength; offsetInFile += sectorSize)
+                                ReadSector(track, extent + offsetInFile / sectorSize).CopyTo(prefix, offsetInFile);
+                            initializationPrograms.Add(new ScdStageLoadInterruptObserver.Program(prefix, fingerprint));
+                        }
                         if (name == "SPMM__.MMD;1")
                             residentResultsProgram = EncodeFingerprint("SCD_STAGE_LOAD", extent, lengthBytes, "RunMMD");
                     }

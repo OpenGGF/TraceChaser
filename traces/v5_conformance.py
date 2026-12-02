@@ -497,9 +497,13 @@ def _accepted_disc_work_case() -> Case:
     ]
     # The synthetic vector is plain so the pack is byte-identical across zlib versions.
     # Real capture still publishes deterministic gzip.
-    files["hardware_timing.jsonl"] = _timing_bytes(*events)
+    count = {"event": "stage_load_interrupt_count", "raw_frame": 84, "ordinal": 0,
+             "load_fingerprint": FINGERPRINT_B, "routine_zero_count": 0}
+    files["hardware_timing.jsonl"] = _timing_bytes(*events, count)
     return Case("accept-cd-entry", ("hardware-kind",), DISC_WORK_CONSUMER, files,
                 {"edges": [{key: value for key, value in edge.items() if key != "event"} for edge in events],
+                 # The shared fingerprint is validated by the parser against the program edge.
+                 "stage_load_counts": [{key: count[key] for key in ("raw_frame", "ordinal", "routine_zero_count")}],
                  "lag_rows": lag_rows, "results_setup": [results_rows, results_end, FINGERPRINT_C]})
 
 
@@ -899,7 +903,11 @@ def _normalize_case(root: Path, consumer_entry: str) -> dict[str, Any]:
         events = _read_jsonl(_single(root, "hardware_timing.jsonl"))
         fade = _read_jsonl(_single(root / "special", FADE_TIMING_FILE))
         setup = _read_jsonl(_single(root, RESULTS_SETUP_FILE))
-        return {"edges": [{key: value for key, value in event.items() if key != "event"} for event in events],
+        edges = [event for event in events if event["event"] == "hardware_work_completed"]
+        counts = [event for event in events if event["event"] == "stage_load_interrupt_count"]
+        return {"edges": [{key: value for key, value in edge.items() if key != "event"} for edge in edges],
+                "stage_load_counts": [
+                    {key: count[key] for key in ("raw_frame", "ordinal", "routine_zero_count")} for count in counts],
                 "lag_rows": [event["raw_frame"] for event in fade if event["event"] == "special_stage_fade_lag"],
                 "results_setup": [[event["raw_frame"] for event in setup[:-1]],
                                   setup[-1]["raw_frame"], setup[-1]["submission_fingerprint"]]}

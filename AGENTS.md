@@ -321,6 +321,17 @@ one, and a rejected capture for two or more. It never derives an event from
 `levelVIntCounter`, `levelFrames` or the lag flag, and carries no counter, handler,
 decoder or gameplay value. See the Sonic CD section of `bizhawk-headless/README.md`.
 
+The eighth is the owner-approved (2026-12-02) Sonic CD (USA) stage-load
+interrupt count for continuous runs. The verified disc program supplies the
+opcode-checked clock-clear and installed V-INT entry. A1 qualifies the final
+store of the clock clear. The observer counts actual routine-$00 entries
+with the stage unstarted and closes at the first $08. The record carries
+only that count, its physical row, ordinal and verified stage fingerprint
+on the run-root hardware timing stream. Ordinary $0C, $12 and $08
+services remain production-owned. Standalone stage captures keep their
+existing seed, including the one-time bootstrap of a continuous run.
+No hook imports observed clocks, device state, or CPU return addresses.
+
 Native observer builds are **not host-attested**. `build-observer.sh` pins the source
 commits, the clang packages, and the patch; it makes no claim about the identity of the
 host's own utilities, and it records the built core's provenance as an output in

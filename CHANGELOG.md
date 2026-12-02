@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Observe routine-zero V-INT entries after the Sonic CD stage clock clear
+  and before the first gameplay service in each represented fresh load.
 - Record SPMM results setup lag and the first results VSync handoff in the
   Sonic CD run-root V5 timing companion.
 - Capture Sonic CD boss clears into the next round and record disc-work readiness at the first serviced destination V-INT.
