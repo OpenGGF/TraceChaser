@@ -187,6 +187,7 @@ namespace OpenGGF.BizHawk.Headless
         internal const string Flag = "--scd-trace";
         internal const string RunFlag = "--scd-run";
         internal const string TitleRunFlag = "--scd-title-run";
+        internal const string OpeningRunFlag = "--scd-opening-run";
 
         // Sonic CD (USA) user-supplied media identity (media-inventory, 2026-10-23).
         internal const string UsaCueSha256 = "2095ccb49d635333ed0dee8bf12b8b43f61a2330dd2fdd24b6a9189e1195fc7e";
@@ -197,13 +198,14 @@ namespace OpenGGF.BizHawk.Headless
 
         internal static bool IsRequested(string[] args)
         {
-            return args != null && args.Length > 0 && (args[0] == Flag || args[0] == RunFlag || args[0] == TitleRunFlag);
+            return args != null && args.Length > 0 && (args[0] == Flag || args[0] == RunFlag || args[0] == TitleRunFlag || args[0] == OpeningRunFlag);
         }
 
         internal static int Run(string[] args, TextWriter stdout)
         {
             bool titleRun = args[0] == TitleRunFlag;
-            bool run = args[0] == RunFlag || titleRun;
+            bool openingRun = args[0] == OpeningRunFlag;
+            bool run = args[0] == RunFlag || titleRun || openingRun;
             var values = new Dictionary<string, string>(StringComparer.Ordinal);
             bool compress = true;
             for (int i = 1; i < args.Length; i++)
@@ -247,7 +249,8 @@ namespace OpenGGF.BizHawk.Headless
             if (inputs.CueSha256 != UsaCueSha256 || inputs.DataTrackSha256 != UsaDataTrackSha256)
                 throw new InvalidDataException("Disc is not the pinned Sonic CD (USA) image (cue "
                     + inputs.CueSha256 + ", data track " + inputs.DataTrackSha256 + ").");
-            Bk2Movie movie = run && !titleRun ? Bk2Reader.ReadCdRun(moviePath) : Bk2Reader.Read(moviePath);
+            Bk2Movie movie = run && !titleRun && !openingRun
+                ? Bk2Reader.ReadCdRun(moviePath) : Bk2Reader.Read(moviePath);
             if (movie.CdRunSaveRam != null)
             {
                 using (var sha = SHA256.Create())
@@ -268,9 +271,15 @@ namespace OpenGGF.BizHawk.Headless
                     using (GpgxHost host = GpgxHost.OpenMegaCd(cue, bios, UsaFirmwareId, UsaBiosSha1, movie.SyncSettings))
                     {
                         var programFingerprints = ScdDiscWork.ReadProgramFingerprints(dataTrack, out var residentResultsProgram);
-                        host.InstallCdRunSaveRam(movie.CdRunSaveRam);
-                        ScdRunCapture.Capture(movie, host, host, inputs, recordingDate, staging,
-                            Path.GetFileName(output), compress, programFingerprints, titleRun, residentResultsProgram);
+                        if (openingRun)
+                            ScdOpeningRunCapture.Capture(movie, host, inputs, recordingDate, staging,
+                                Path.GetFileName(output), compress, programFingerprints);
+                        else
+                        {
+                            host.InstallCdRunSaveRam(movie.CdRunSaveRam);
+                            ScdRunCapture.Capture(movie, host, host, inputs, recordingDate, staging,
+                                Path.GetFileName(output), compress, programFingerprints, titleRun, residentResultsProgram);
+                        }
                     }
                     Directory.Move(staging, output);
                     stdout.WriteLine("SCD_RUN output=" + output);

@@ -731,6 +731,18 @@ retain their physical movie positions as provenance. The `new_game` edge
 uses the existing run-root readiness stream and independently resolved R11A
 RunMMD identity at its actual first routine-$08 service.
 
+### Sonic CD opening return
+
+Use `--scd-opening-run` for an input-only power-on movie that idles through
+the first natural opening-film visit and ends on an armed service in the
+returning title. The two `scd_title` members share one physical movie cursor
+and an `opening_return` transition. The film between them is provenance.
+The recorder observes OPEN_M entry, the first completed bank acquisition
+after `WaitWordRAMSwap`, and returning TITLEM's first armed VSync. The
+run-root disc-work stream binds those three services to the verified USA ISO
+identities of OPEN_M, OPN.STM and TITLEM. There are no film comparison rows or
+stream-progress records.
+
 ### Sonic CD stage-to-stage movies
 
 Use `--scd-run` in place of `--scd-trace` with the same explicit USA

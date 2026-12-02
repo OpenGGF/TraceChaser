@@ -140,7 +140,7 @@ class ValidateTraceV5Tests(unittest.TestCase):
         (title / "title_lag_timing.jsonl").write_text("")
         result = self.validate()
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("scd_title must match the leading Sonic CD title member", result.stderr)
+        self.assertIn("scd_title must match its Sonic CD run member", result.stderr)
 
     def test_rejects_an_unknown_game_in_metadata_and_manifest(self) -> None:
         fixture = self.write_fixture("s4", "complete_run")

@@ -7,7 +7,7 @@ using Newtonsoft.Json.Linq;
 
 namespace OpenGGF.BizHawk.Headless
 {
-    /// <summary>Records the first armed USA TITLEM VSync through its return to IPX.</summary>
+    /// <summary>Records physical rows from the first armed USA TITLEM VSync.</summary>
     internal sealed class ScdTitleRunCapture : IDisposable
     {
         // TITLEM relocates to $FF2000 and installs this vector itself in Start
@@ -18,16 +18,19 @@ namespace OpenGGF.BizHawk.Headless
         private const int VIntCounter = 0xFA44;
         private const int ExitFlag = 0xFA0E;
         private readonly IDisposable interrupt;
+        private readonly int? expectedExit;
         private int entries;
         private int armedRoutine = -1;
+        private bool lastArmed;
         private readonly List<string> observations = new List<string> { "frame,vint_counter,vint_routine" };
         private readonly List<string> lagEvents = new List<string>();
 
         internal int Offset { get; private set; } = -1;
         internal int End { get; private set; } = -1;
 
-        internal ScdTitleRunCapture(IGpgxHost host)
+        internal ScdTitleRunCapture(IGpgxHost host, int? expectedExit = 1)
         {
+            this.expectedExit = expectedExit;
             interrupt = host.RegisterExecuteCallback(VInterrupt, () =>
             {
                 if (!OwnsInterrupt(host)) return;
@@ -54,6 +57,7 @@ namespace OpenGGF.BizHawk.Headless
             int row = movieRow - Offset;
             observations.Add(string.Format(CultureInfo.InvariantCulture, "{0},{1},{2}",
                 row, S1Ram.U16(host, VIntCounter), routine));
+            lastArmed = routine >= 0;
             if (routine < 0)
             {
                 lagEvents.Add(new JObject
@@ -65,20 +69,23 @@ namespace OpenGGF.BizHawk.Headless
             }
             if (!OwnsInterrupt(host))
             {
-                if (routine < 0 || S1Ram.U8(host, ExitFlag) != 1)
-                    throw new InvalidDataException("Expected TITLEM to return New Game on an ordinary service.");
+                if (routine < 0 || expectedExit == null || S1Ram.U8(host, ExitFlag) != expectedExit)
+                    throw new InvalidDataException("Unexpected TITLEM exit at BK2 row " + movieRow);
                 End = movieRow + 1;
             }
         }
 
-        internal JObject Finish(string output, ScdTraceInputs inputs, string date, bool compress)
+        internal JObject Finish(string output, ScdTraceInputs inputs, string date, bool compress,
+            string member = "000-title", int movieEnd = -1)
         {
-            if (End < 0) throw new InvalidDataException("Missing qualified TITLEM New Game exit.");
-            string directory = Path.Combine(output, "000-title");
+            int end = expectedExit == null ? movieEnd : End;
+            if (Offset < 0 || end <= Offset || end - Offset != observations.Count - 1 || !lastArmed)
+                throw new InvalidDataException("Missing qualified TITLEM span.");
+            string directory = Path.Combine(output, member);
             Directory.CreateDirectory(directory);
             ScdRunCapture.WriteTiming(directory, "physics.csv", observations, compress);
             ScdRunCapture.WriteTiming(directory, "title_lag_timing.jsonl", lagEvents, compress);
-            int count = End - Offset;
+            int count = end - Offset;
             var metadata = new JObject
             {
                 ["trace_schema"] = TraceContract.Schema,
@@ -97,7 +104,7 @@ namespace OpenGGF.BizHawk.Headless
             {
                 ["kind"] = "title_screen",
                 ["trace_profile"] = "scd_title",
-                ["dir"] = "000-title",
+                ["dir"] = member,
                 ["bk2_frame_offset"] = Offset,
                 ["trace_frame_count"] = count
             };
