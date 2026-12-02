@@ -159,13 +159,14 @@ class Validation:
             manifest_path = fixture_directory.parent / "run_manifest.json"
             manifest = self.read_json(manifest_path) if manifest_path.is_file() else None
             members = manifest.get("segments") if isinstance(manifest, dict) else None
-            first = members[0] if isinstance(members, list) and members else None
-            if (game != "scd" or not isinstance(first, dict) or first.get("kind") != "title_screen"
-                    or manifest.get("game") != "scd" or first.get("dir") != fixture_directory.name
-                    or first.get("bk2_frame_offset") != metadata.get("bk2_frame_offset")
-                    or first.get("trace_frame_count") != trace_frame_count
+            member = next((item for item in members if isinstance(item, dict)
+                           and item.get("dir") == fixture_directory.name), None) if isinstance(members, list) else None
+            if (game != "scd" or member is None or member.get("kind") != "title_screen"
+                    or manifest.get("game") != "scd"
+                    or member.get("bk2_frame_offset") != metadata.get("bk2_frame_offset")
+                    or member.get("trace_frame_count") != trace_frame_count
                     or manifest.get("source_bk2") != metadata.get("source_bk2")):
-                self.reject(path, "scd_title must match the leading Sonic CD title member")
+                self.reject(path, "scd_title must match its Sonic CD run member")
             if title_lag is not None and valid_trace_frame_count:
                 self.validate_title_lag(title_lag, trace_frame_count)
         elif title_lag is not None:
@@ -433,6 +434,8 @@ class Validation:
                 or not isinstance(transitions, list) or len(transitions) != len(segments) - 1):
             self.reject(path, "stage readiness requires adjacent stage transitions")
             return
+        opening = (len(transitions) == 1 and isinstance(transitions[0], dict)
+                   and transitions[0].get("entry_kind") == "opening_return")
         profiles = {"level": "scd_stage", "title_screen": "scd_title", "special_stage": "scd_special_stage",
                     "special_stage_results": "scd_special_results"}
         for index, seg in enumerate(segments):
@@ -449,7 +452,8 @@ class Validation:
                     self.reject(path, "invalid Sonic CD level identity")
                     return
             elif seg["kind"] == "title_screen":
-                if index != 0 or any(field in seg for field in ("stage_file", "zone_id", "act", "special_stage_index")):
+                if (index != 0 and not opening
+                        or any(field in seg for field in ("stage_file", "zone_id", "act", "special_stage_index"))):
                     self.reject(path, "invalid Sonic CD title identity")
                     return
             elif (type(seg.get("special_stage_index")) is not int
@@ -457,10 +461,13 @@ class Validation:
                   or any(field in seg for field in ("stage_file", "zone_id", "act"))):
                 self.reject(path, "invalid Sonic CD special program identity")
                 return
-        if segments[0]["kind"] not in ("level", "title_screen") or segments[-1]["kind"] != "level":
-            self.reject(path, "Sonic CD runs start in a level or title and end in a level")
+        kinds = [member["kind"] for member in segments]
+        if (opening and kinds != ["title_screen", "title_screen"]
+                or not opening and (kinds[0] not in ("level", "title_screen") or kinds[-1] != "level")):
+            self.reject(path, "invalid Sonic CD program endpoints")
             return
         expected_kinds = {
+            ("title_screen", "title_screen"): ("opening_return",),
             ("title_screen", "level"): ("new_game",),
             ("level", "level"): ("level_advance", "time_warp"),
             ("level", "special_stage"): ("giant_ring",),
@@ -491,10 +498,12 @@ class Validation:
             else:
                 spans.append((end, start))
         count = segments[-1]["bk2_frame_offset"] + segments[-1]["trace_frame_count"]
-        self.validate_timing(path, count, (segments[0]["bk2_frame_offset"], spans))
+        self.validate_timing(path, count, (segments[0]["bk2_frame_offset"], spans),
+                             opening_window=spans[0] if opening else None)
 
     def validate_timing(self, path: Path, frame_count: int,
-                        disc_windows: tuple[int, list[tuple[int, int]]] | None = None) -> None:
+                        disc_windows: tuple[int, list[tuple[int, int]]] | None = None,
+                        opening_window: tuple[int, int] | None = None) -> None:
         content = self.read_text(path)
         if content is None:
             return
@@ -536,6 +545,13 @@ class Validation:
         for index, (ordinal, raw_frame, _) in enumerate(disc_events):
             if ordinal != index or raw_frame < first_row:
                 self.reject(path, f"disc work outside its run window or nonconsecutive ordinal {ordinal}")
+        if opening_window is not None:
+            source_end, returning = opening_window
+            expected = ("disc_program_entry", "disc_data_ready", "disc_program_entry")
+            if (tuple(boundary for _, _, boundary in disc_events) != expected
+                    or not source_end <= disc_events[0][1] < disc_events[1][1] < disc_events[2][1] == returning):
+                self.reject(path, "opening run requires OPEN_M, first OPN.STM bank and returning TITLEM services in order")
+            return
         for start, end in required_entries:
             if not any(start <= row <= end and boundary == "disc_program_entry"
                        for _, row, boundary in disc_events):
