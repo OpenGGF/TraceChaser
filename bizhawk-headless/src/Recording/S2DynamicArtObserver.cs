@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace OpenGGF.BizHawk.Headless
 {
@@ -690,41 +691,42 @@ namespace OpenGGF.BizHawk.Headless
         private IList<ExpectedRequest> DecodeExpectedRequests(string owner, int mappingFrame)
         {
             if (owner == "knuckles") return DecodeConvertedRequests(mappingFrame);
+            if (owner == "sonic" || owner == "tails" || owner == "tails-tails")
+            {
+                string artOwner = owner == "sonic" ? "sonic" : "tails";
+                var table = profile.DplcTables.First(entry => entry.Owner == artOwner);
+                var art = profile.ArtSpans.First(span => span.Owner == artOwner);
+                return DecodeDplc(table, mappingFrame, BankDestination(owner), art, owner);
+            }
+            var specialTable = profile.DplcTables.First(entry => entry.Owner == "special-stage");
             if (owner == "ss-knuckles")
             {
-                IList<ExpectedRequest> runs = DecodeDplc(profile.DplcTables[1],
+                IList<ExpectedRequest> runs = DecodeDplc(specialTable,
                     mappingFrame, BankDestination(owner), null, owner);
-                int entry = profile.DplcTables[1].Address;
+                int entry = specialTable.Address;
                 entry += ReadU16(entry + mappingFrame * 2);
                 for (int i = 0; i < runs.Count; i++)
                     runs[i].SourceAddress = MainRamAddressBase
                         + ((ReadU16(entry + 2 + i * 2) & 0xFFF) << 5);
                 return runs;
             }
-            if (owner == "sonic" || owner == "tails" || owner == "tails-tails")
-            {
-                DynamicArtRomProfile.DplcTable table = owner == "sonic"
-                    ? profile.DplcTables[0] : profile.DplcTables[1];
-                DynamicArtRomProfile.ArtSpan art = owner == "sonic"
-                    ? profile.ArtSpans[0] : profile.ArtSpans[1];
-                return DecodeDplc(table, mappingFrame, BankDestination(owner), art,
-                    owner);
-            }
             int specialFrame = mappingFrame;
             if (owner == "ss-tails") specialFrame += 0x12;
             if (owner == "ss-tails-tails")
             {
-                return DecodeSingleSpecialDplc(profile.DplcTables[2],
+                return DecodeSingleSpecialDplc(specialTable,
                     specialFrame + 0x24, BankDestination(owner));
             }
-            return DecodeDplc(profile.DplcTables[2], specialFrame,
+            return DecodeDplc(specialTable, specialFrame,
                 BankDestination(owner), null, owner);
         }
 
         private IList<ExpectedRequest> DecodeConvertedRequests(int mappingFrame)
         {
-            IList<ExpectedRequest> runs = DecodeDplc(profile.DplcTables[0], mappingFrame,
-                BankDestination("knuckles"), profile.ArtSpans[0], "knuckles");
+            var table = profile.DplcTables.First(entry => entry.Owner == "knuckles");
+            var art = profile.ArtSpans.First(span => span.Owner == "knuckles");
+            IList<ExpectedRequest> runs = DecodeDplc(table, mappingFrame,
+                BankDestination("knuckles"), art, "knuckles");
             var bytes = new List<byte>();
             foreach (ExpectedRequest run in runs)
                 for (int i = 0; i < run.ByteLength; i++)

@@ -96,6 +96,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("KiS2 dynamic art carries direct-pilot work across run gaps", Kis2PilotGap));
             tests.Add(new TestMain.TestCase("KiS2 dynamic art uses standard SS tile offsets and exact RAM sources", Kis2Special));
             tests.Add(new TestMain.TestCase("KiS2 dynamic art rejects a modified ROM identity", Kis2WrongIdentity));
+            tests.Add(new TestMain.TestCase("KiS2 Tornado Tails queues and completes both native DPLC runs", Kis2TailsPilot));
 
             string romPath = Environment.GetEnvironmentVariable("S2_ROM_PATH");
             if (!String.IsNullOrEmpty(romPath) && File.Exists(romPath))
@@ -246,6 +247,49 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 AssertEx.Equal("ss-knuckles", row.Edges[0].Owner);
                 AssertEx.Equal(count, row.Edges[0].Requests.Count);
                 host.Fire(0x3011B6); observer.PublishRow(1, false); observer.EndSegment();
+            }
+        }
+
+        private static void Kis2TailsPilot()
+        {
+            byte[] rom = Kis2Rom();
+            var host = new FakeHost();
+            host.Ram[0xF7DE] = 0xFF;
+            using (var observer = new S2DynamicArtObserver(rom, host, () => 2, DynamicArtRomProfile.Kis2LockOn))
+            {
+                observer.ArmSegment();
+                host.SetRegister("M68K D0", 1);
+                host.Fire(0x333DA8);
+                host.Fire(0x317640);
+                WriteU32(host.Ram, 0xDCFC, 0xDC00);
+                Kis2Queue(host, 0x264320, 0xF400, 0xC0);
+                host.SetRegister("M68K D1", 0x2643E0);
+                host.SetRegister("M68K D2", 0xF4C0);
+                host.SetRegister("M68K D3", 0x60);
+                host.Fire(0x301158);
+                WriteU32(host.Ram, 0xDCFC, 0xDC1C);
+                host.Fire(0x3011B4);
+                host.Fire(0x31768C);
+
+                var submitted = observer.PublishRow(2, false);
+                AssertEx.Equal(1, submitted.Edges.Count);
+                var edge = submitted.Edges[0];
+                AssertEx.Equal("tails", edge.Owner);
+                AssertEx.Equal(1, edge.MappingFrame);
+                AssertEx.Equal(2, edge.Requests.Count);
+                AssertEx.Equal(0x264320, edge.Requests[0].RomSourceAddress);
+                AssertEx.Equal(0x2643E0, edge.Requests[1].RomSourceAddress);
+                AssertEx.Equal(0xF400, edge.Requests[0].VramDestination);
+                AssertEx.Equal(0xF4C0, edge.Requests[1].VramDestination);
+                AssertEx.Equal(0xC0, edge.Requests[0].ByteLength);
+                AssertEx.Equal(0xC0, edge.Requests[1].ByteLength);
+                AssertEx.Equal(true, observer.TailsPilotDirectPart2Observed);
+
+                host.Fire(0x3011B6);
+                var completion = observer.PublishRow(3, false).Edges[0];
+                AssertEx.Equal(DynamicArtTransferPhase.Completed, completion.Phase);
+                AssertEx.Equal(edge.TransferId, completion.TransferId);
+                observer.EndSegment();
             }
         }
 
