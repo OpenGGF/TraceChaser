@@ -137,6 +137,7 @@
     <Compile Include="src/Recording/ScdTitleRunCapture.cs" />
     <Compile Include="src/Recording/ScdOpeningRunCapture.cs" />
     <Compile Include="src/Recording/ScdAttractRunTail.cs" />
+    <Compile Include="src/Recording/ScdEndingRunTail.cs" />
     <Compile Include="src/Recording/ScdDiscWork.cs" />
     <Compile Include="src/Recording/ScdSpecialRunCapture.cs" />
     <Compile Include="src/Recording/ScdTraceCsvWriter.cs" />

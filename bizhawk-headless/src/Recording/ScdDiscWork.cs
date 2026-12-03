@@ -62,6 +62,9 @@ namespace OpenGGF.BizHawk.Headless
                             case "OPEN_M.MMD;1": identity = "OPEN_M"; break;
                             case "TITLEM.MMD;1": identity = "TITLEM"; break;
                             case "OPN.STM;1": identity = "OPN.STM"; role = Role.StreamStart; break;
+                            case "ENDING.MMD;1": identity = "ENDING"; break;
+                            case "BADEND.STM;1": identity = "BADEND.STM"; role = Role.StreamStart; break;
+                            case "GOODEND.STM;1": identity = "GOODEND.STM"; role = Role.StreamStart; break;
                             default:
                                 if (name == "SPMM__.MMD;1")
                                 {

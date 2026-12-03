@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Continue a USA Sonic CD `--scd-run` movie through a natural Metallic
+  Madness act 3 ending into the returning title. Record ENDING.MMD at Start,
+  the selected ending stream at its first whole bank and TITLEM at its first
+  armed service, joined by an `ending_return` transition.
+
 - Capture the first USA Sonic CD attract demo with `--scd-attract-run`.
   Observe DEMO11A's verified RunMMD entry and routine-zero load count, then
   record the returning TITLEM's first armed service.
