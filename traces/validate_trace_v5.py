@@ -65,6 +65,8 @@ RESULTS_SETUP_FILE = "special_results_setup_timing.jsonl"
 RESULTS_SETUP_HANDLERS = {"results_setup_lag": "vint_lag", "results_setup_end": "vint_results"}
 RESULTS_SETUP_FIELDS = frozenset({"event", "raw_frame", "setup_ordinal", "submission_fingerprint", "handler"})
 VINT_SERVICE_GAMES = frozenset({"scd"})
+PARTIAL_OBJECT_PASS = "partial_object_pass"
+PARTIAL_OBJECT_PASS_FIELDS = frozenset({"event", "frame", "partial_frame", "vint_return_pc"})
 
 
 class Validation:
@@ -139,8 +141,15 @@ class Validation:
         if physics is not None and isinstance(game, str) and isinstance(profile, str):
             self.validate_rows(physics, 3 if profile == "scd_title" else SPECIAL_STAGE_WIDTHS.get((game, profile), 42))
         auxiliary = self.single_payload(fixture_directory, "aux_state.jsonl", required=False)
-        if auxiliary is not None and self.require_frame_keyed_auxiliary:
-            self.validate_auxiliary(auxiliary)
+        capabilities = metadata.get("aux_schema_extras")
+        partial_pass = isinstance(capabilities, list) and PARTIAL_OBJECT_PASS in capabilities
+        if partial_pass and (game != "s3k" or profile != "complete_run"
+                             or metadata.get("bonus_stage_type") is not None):
+            self.reject(path, "partial_object_pass requires an S3K V5 complete-run level trace")
+        if auxiliary is not None and (self.require_frame_keyed_auxiliary or partial_pass):
+            self.validate_auxiliary(auxiliary, physics, partial_pass)
+        elif partial_pass:
+            self.reject(path, "advertised partial_object_pass has no observations")
         timing = self.single_payload(fixture_directory, "hardware_timing.jsonl", required=False)
         if timing is not None and valid_trace_frame_count:
             self.validate_timing(timing, trace_frame_count)
@@ -370,10 +379,11 @@ class Validation:
         except csv.Error as error:
             self.reject(path, f"invalid CSV: {error}")
 
-    def validate_auxiliary(self, path: Path) -> None:
+    def validate_auxiliary(self, path: Path, physics: Path | None, partial_pass: bool) -> None:
         content = self.read_text(path)
         if content is None:
             return
+        observations: list[tuple[int, int]] = []
         for number, line in enumerate(content.splitlines(), start=1):
             if not line.strip():
                 continue
@@ -388,6 +398,58 @@ class Validation:
             frame = event.get("frame")
             if not isinstance(frame, int) or isinstance(frame, bool):
                 self.reject(path, f"line {number} has invalid or missing frame")
+                continue
+            if event.get("event") != PARTIAL_OBJECT_PASS:
+                continue
+            if not partial_pass:
+                self.reject(path, f"line {number}: partial_object_pass requires its metadata capability")
+                continue
+            partial_frame = event.get("partial_frame")
+            pc = event.get("vint_return_pc")
+            if (set(event) != PARTIAL_OBJECT_PASS_FIELDS or type(partial_frame) is not int
+                    or partial_frame < 0 or frame != partial_frame + 1 or type(pc) is not int
+                    or pc & 1 or not 0x246DA <= pc < 0x249BA):
+                self.reject(path, f"line {number} has invalid partial_object_pass evidence")
+                continue
+            observations.append((partial_frame, frame))
+        if partial_pass and not observations:
+            self.reject(path, "advertised partial_object_pass has no observations")
+        if observations and physics is not None:
+            self.validate_completed_object_pass_rows(path, physics, observations)
+
+    def validate_completed_object_pass_rows(
+        self, path: Path, physics: Path, observations: list[tuple[int, int]],
+    ) -> None:
+        content = self.read_text(physics)
+        if content is None:
+            return
+        clock_fields = ("gameplay_frame_counter", "vblank_counter", "lag_counter")
+        try:
+            rows = [(int(row["frame"], 16), tuple(int(row[field], 16) for field in clock_fields))
+                    for row in csv.DictReader(content.splitlines())]
+        except (csv.Error, ValueError, TypeError, KeyError):
+            self.reject(physics, "partial_object_pass requires readable level and VInt clocks")
+            return
+        indices = {frame: i for i, (frame, _) in enumerate(rows)}
+        if len(indices) != len(rows):
+            self.reject(physics, "duplicate trace frame in a partial_object_pass segment")
+            return
+        paired = set()
+        for raw_frame, completed_frame in observations:
+            index = indices.get(raw_frame)
+            if (index is None or indices.get(completed_frame) != index + 1
+                    or raw_frame in paired or completed_frame in paired):
+                self.reject(path, f"partial_object_pass rows are missing, nonadjacent or overlap at frame {completed_frame}")
+                continue
+            level, vint, lag = rows[index][1]
+            next_level, next_vint, next_lag = rows[index + 1][1]
+            previous_level = rows[index - 1][1][0] if index else None
+            if (min(level, vint, lag, next_level, next_vint, next_lag) < 0 or level != next_level
+                    or (next_vint - vint) & 0xFFFF != 1 or (next_lag - lag) & 0xFFFF != 1
+                    or (previous_level is not None and
+                        (previous_level < 0 or (level - previous_level) & 0xFFFF != 1))):
+                self.reject(path, f"partial_object_pass has invalid level, VInt or lag clocks at frame {completed_frame}")
+            paired.update((raw_frame, completed_frame))
 
     def validate_manifest_member_order(
         self, path: Path, manifest: dict[str, Any]

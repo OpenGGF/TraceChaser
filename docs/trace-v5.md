@@ -39,6 +39,16 @@ not normalize by guessing from appearance.
 Auxiliary JSONL is comparison data. When a consumer requires frame-keyed
 events, validate with `--require-frame-keyed-auxiliary`.
 
+S3K complete-run level segments that observe a partial object pass advertise
+`partial_object_pass` in `aux_schema_extras`. The auxiliary event uses
+integer `frame`, `partial_frame`, and `vint_return_pc` fields. It pairs the
+immediately preceding partial row with the completed sample of the same
+level iteration. The next row advances V-int and lag once and holds the level
+clock. The recorder verifies routine zero, a saved return PC in the audited
+sprite scaler, and completion of the interrupted loop. The consumer uses the
+completed gameplay sample for comparison and retains both raw rows for timing.
+See [S3K complete-run behavior](../bizhawk-headless/docs/s3k-complete-run-behavior.md).
+
 Hardware timing records scheduling outcomes only. The supported work kinds are
 Kosinski module queue, direct Kosinski decompression queue, and the S1 Nemesis
 PLC queue at their allowed service boundaries. Frame bounds, monotonic order,

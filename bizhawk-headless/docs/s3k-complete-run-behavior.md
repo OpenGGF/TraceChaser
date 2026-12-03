@@ -18,6 +18,22 @@ Native publication authority and review requirements are defined by the
 The detailed material below is retained solely to explain how the native
 segmentation model and frozen predecessor bytes were derived.
 
+### Partial object passes
+
+Native complete-run level segments can carry the V5 auxiliary capability
+`partial_object_pass`. On the following physical row, the event records that
+row's `frame`, its preceding `partial_frame`, and the zero-routine VInt's
+saved `vint_return_pc` as a decimal ROM address. The observer requires a
+`Process_Sprites` dispatch already in progress, an interrupt return in
+the audited `sub_246DA` scaler block, and a return to `LevelLoop` before
+the next sample. The same segment must contain both samples, with the
+level counter held and the lag counter advanced once.
+
+Physics, input, and hardware timing outputs retain both physical rows in
+their original order. The event lets the consumer compare the complete
+gameplay sample while keeping the raw partial row for timing. The recorder
+advertises the capability only on a segment containing observations.
+
 # Pre-v5 historical evidence
 
 Everything below this heading is predecessor research. Any use of “current”,
