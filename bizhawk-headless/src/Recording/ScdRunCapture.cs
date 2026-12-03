@@ -25,6 +25,7 @@ namespace OpenGGF.BizHawk.Headless
             var resultsTiming = new List<string>();
             int resultsOrdinal = 0;
             SegmentCapture active = null;
+            ScdEndingRunTail ending = null;
             ScdSpecialRunCapture excursion = null;
             int specialIndex = -1;
             bool finishedResults = false;
@@ -50,6 +51,7 @@ namespace OpenGGF.BizHawk.Headless
                     ScdTraceCaptureRunner.RequireCompleted(host, index + 1);
                     stageLoads?.EndRow();
                     title?.CloseRow(host, index);
+                    ending?.CloseRow(index);
 
                     var program = observer.CloseRow(host, out bool completedResults, out var fadeTiming,
                         out bool setupLag, out bool setupEnd);
@@ -153,12 +155,20 @@ namespace OpenGGF.BizHawk.Headless
                             previousStage = active.Start;
                             segments.Add(active.Finish(inputs, date, compress));
                             active = null;
+                            // RunR8 returns from Metallic Madness act 3 into GameDone (IPX.asm:283-326).
+                            if (ending != null)
+                            {
+                                ending.SourceClosed(sourceEnd);
+                                ending.CloseRow(index);
+                            }
                         }
                     }
                     else if (inStage && S1Ram.U16(host, ScdRam.LevelFrames) == 0
                         && S1Ram.U16(host, ScdRam.DemoMode) == 0
                         && S1Ram.U16(host, ScdRam.DebugMode) == 0)
                     {
+                        if (ending != null)
+                            throw new InvalidDataException("A stage cannot follow Metallic Madness act 3 at BK2 row " + index);
                         ScdTraceStart start = ScdTraceCaptureRunner.ObserveStart(host, wordRam);
                         stageHeader = start.StageProgramHeaderSha256;
                         if (previousStage != null)
@@ -175,6 +185,8 @@ namespace OpenGGF.BizHawk.Headless
                             AddTransition(transitions, segments.Count, "new_game", title.End);
                         }
                         active = new SegmentCapture(output, segments.Count, index + 1, start, host, wordRam);
+                        if (StageFile(start).StartsWith("R83", StringComparison.Ordinal))
+                            ending = new ScdEndingRunTail(host, wordRam, stagePrograms, index + 1);
                         specialIndex = -1;
                         warpPeriod = -1;
                         specialStage = false;
@@ -184,13 +196,23 @@ namespace OpenGGF.BizHawk.Headless
                     index++;
                 }
                 ScdTraceCaptureRunner.RequireCompleted(host, movie.FrameCount);
-                if (active == null || segments.Count == 0)
-                    throw new InvalidDataException("The movie must cross a supported stage boundary and end inside its destination.");
                 stageLoads?.VerifyComplete();
-                segments.Add(active.Finish(inputs, date, compress));
+                if (ending != null && ending.Committed)
+                {
+                    ending.Finish(output, inputs, date, compress, segments, transitions, hardwareTiming,
+                        ref discOrdinal, movie.FrameCount);
+                    Console.Error.WriteLine(ending.Witness());
+                }
+                else
+                {
+                    if (active == null || segments.Count == 0)
+                        throw new InvalidDataException("The movie must cross a supported stage boundary and end inside its destination.");
+                    segments.Add(active.Finish(inputs, date, compress));
+                }
             }
             finally
             {
+                ending?.Dispose();
                 excursion?.Dispose();
                 active?.Dispose();
             }

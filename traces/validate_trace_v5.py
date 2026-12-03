@@ -442,6 +442,14 @@ class Validation:
                    and transitions[0].get("entry_kind") == "opening_return")
         attract = [edge.get("entry_kind") if isinstance(edge, dict) else None
                    for edge in transitions] == ["opening_return", "demo_entry", "demo_return"]
+        entry_kinds = [edge.get("entry_kind") if isinstance(edge, dict) else None for edge in transitions]
+        # ending_return joins Metallic Madness act 3 to one final returning TITLEM; it is the run's
+        # last transition and cannot share a run with opening_return.
+        ending = entry_kinds[-1] == "ending_return"
+        if ("ending_return" in entry_kinds[:-1]
+                or ending and "opening_return" in entry_kinds):
+            self.reject(path, "ending_return must be the only return and the run's final transition")
+            return
         profiles = {"level": "scd_stage", "title_screen": "scd_title", "special_stage": "scd_special_stage",
                     "special_stage_results": "scd_special_results"}
         for index, seg in enumerate(segments):
@@ -458,7 +466,7 @@ class Validation:
                     self.reject(path, "invalid Sonic CD level identity")
                     return
             elif seg["kind"] == "title_screen":
-                if (index != 0 and not (opening or attract)
+                if (index != 0 and not (opening or attract or ending and index == len(segments) - 1)
                         or any(field in seg for field in ("stage_file", "zone_id", "act", "special_stage_index"))):
                     self.reject(path, "invalid Sonic CD title identity")
                     return
@@ -470,13 +478,15 @@ class Validation:
         kinds = [member["kind"] for member in segments]
         if (opening and kinds != ["title_screen", "title_screen"]
                 or attract and kinds != ["title_screen", "title_screen", "level", "title_screen"]
-                or not (opening or attract) and (kinds[0] not in ("level", "title_screen") or kinds[-1] != "level")):
+                or ending and (kinds[0] not in ("level", "title_screen") or kinds[-2:] != ["level", "title_screen"])
+                or not (opening or attract or ending)
+                and (kinds[0] not in ("level", "title_screen") or kinds[-1] != "level")):
             self.reject(path, "invalid Sonic CD program endpoints")
             return
         expected_kinds = {
             ("title_screen", "title_screen"): ("opening_return",),
             ("title_screen", "level"): ("demo_entry",) if attract else ("new_game",),
-            ("level", "title_screen"): ("demo_return",) if attract else (),
+            ("level", "title_screen"): ("demo_return",) if attract else ("ending_return",) if ending else (),
             ("level", "level"): ("level_advance", "time_warp"),
             ("level", "special_stage"): ("giant_ring",),
             ("special_stage", "special_stage_results"): ("special_results",),
@@ -515,6 +525,9 @@ class Validation:
             if attract and edge["entry_kind"] == "demo_entry" and destination["stage_file"] != "DEMO11A":
                 self.reject(path, "Sonic CD attract demo must enter DEMO11A")
                 return
+            if edge["entry_kind"] == "ending_return" and source["stage_file"] not in ("R83C", "R83D"):
+                self.reject(path, "Sonic CD ending_return must leave Metallic Madness act 3")
+                return
             if edge["entry_kind"] == "special_results":
                 if source["special_stage_index"] != destination["special_stage_index"]:
                     self.reject(path, "special results must retain the entering stage identity")
@@ -525,12 +538,14 @@ class Validation:
                 load_windows.append((end, start))
         count = segments[-1]["bk2_frame_offset"] + segments[-1]["trace_frame_count"]
         self.validate_timing(path, count, (first["bk2_frame_offset"], spans),
-                             opening_window=spans[0] if opening or attract else None, load_windows=tuple(load_windows))
+                             opening_window=spans[0] if opening or attract else None, load_windows=tuple(load_windows),
+                             ending_window=spans[-1] if ending else None)
 
     def validate_timing(self, path: Path, frame_count: int,
                         disc_windows: tuple[int, list[tuple[int, int]]] | None = None,
                         opening_window: tuple[int, int] | None = None,
-                        load_windows: tuple[tuple[int, int], ...] = ()) -> None:
+                        load_windows: tuple[tuple[int, int], ...] = (),
+                        ending_window: tuple[int, int] | None = None) -> None:
         content = self.read_text(path)
         if content is None:
             return
@@ -585,6 +600,17 @@ class Validation:
                     or any(observed[1] != end for observed, (_, end) in zip(disc_events[3:], tail))):
                 self.reject(path, "opening run requires OPEN_M, first OPN.STM bank and returning TITLEM services in order")
         else:
+            if ending_window is not None:
+                # ENDING.MMD at Start, the selected stream at its first whole bank, then TITLEM at its
+                # first armed service: exactly these three disc edges, in order, close the run.
+                source_end, returning = ending_window
+                window = [event for event in disc_events if event[1] >= source_end]
+                if (tuple(boundary for _, _, boundary, _ in window)
+                        != ("disc_program_entry", "disc_data_ready", "disc_program_entry")
+                        or window != disc_events[-3:]
+                        or not source_end <= window[0][1] < window[1][1] < window[2][1] == returning):
+                    self.reject(path, "ending run requires ENDING.MMD, its first stream bank and returning TITLEM services in order")
+                required_entries = required_entries[:-1]
             for start, end in required_entries:
                 if not any(start <= row <= end and boundary == "disc_program_entry"
                            for _, row, boundary, _ in disc_events):

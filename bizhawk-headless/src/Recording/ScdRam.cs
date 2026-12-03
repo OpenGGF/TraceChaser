@@ -32,6 +32,7 @@ namespace OpenGGF.BizHawk.Headless
         public const int LevelFrames = 0x1504;       // u16 levelFrames (V:52); +1 per unpaused main loop (M:400)
         public const int Zone = 0x1506;              // u8 zone (V:54)
         public const int Act = 0x1507;               // u8 act (V:55)
+        public const int Lives = 0x1508;             // u8 lives (V:56)
         public const int Rings = 0x1512;             // u16 rings (V:65)
         public const int TimeWarp = 0x1521;          // u8 timeWarp (V:76)
         public const int TimeZone = 0x152E;          // u8 timeZone (V:83); 0 past, 1 present, 2 future; bit 7 = warp
