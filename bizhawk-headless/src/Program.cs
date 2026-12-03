@@ -476,7 +476,7 @@ namespace BizHawk.Headless.Gpgx
             if (values.ContainsKey("--initialization-timing") && runId == null
                 && traceProfile != S3KCompleteRunSegmenter.LevelTraceProfile
                 && traceProfile != S1RunCaptureRunner.LevelTraceProfile)
-                throw new ArgumentException("--initialization-timing requires an S1 or S3K complete run");
+                throw new ArgumentException("--initialization-timing requires a complete run");
             if (runId != null && traceProfile != null)
             {
                 throw new ArgumentException(
@@ -1398,8 +1398,9 @@ namespace BizHawk.Headless.Gpgx
                     romSha1 = RomIdentity.ValidateSonic1Rev01(romBytes);
                 }
                 if (options.InitializationTiming && (options.Mode != CaptureMode.Trace
-                        || (traceGame != "s1" && traceGame != "s3k")))
-                    throw new ArgumentException("--initialization-timing supports only S1 or S3K complete-run traces");
+                        || (traceGame != "s1" && traceGame != "s3k" && traceGame != "s2")
+                        || (traceGame == "s2" && (options.RunId == null || options.EffectiveMovieLength != 0))))
+                    throw new ArgumentException("--initialization-timing requires an S1 or S3K complete run, or a full named stock S2 run");
                 Bk2Movie movie = null;
                 if (options.MoviePath != null)
                 {
@@ -3186,12 +3187,15 @@ namespace BizHawk.Headless.Gpgx
             NoReplacePublisher publisher = null;
             NoReplacePublisher.IncrementalStagingSession session = null;
             NoReplacePublisher.StagedPublicationSet staged = null;
+            NoReplacePublisher.StagedStream initializationTiming = null;
             try
             {
                 S2RunCaptureResult result;
                 publisher = new NoReplacePublisher(
                     options.CreateCompressor());
                 session = publisher.OpenSession(options.OutputDirectory);
+                if (options.InitializationTiming)
+                    initializationTiming = session.OpenFile("initialization_timing.jsonl");
                 using (var sink = new StagedRunSegmentSink(session, true))
                 using (new NativeStandardOutputSilencer())
                 using (IGpgxHost host = openHost(
@@ -3213,8 +3217,10 @@ namespace BizHawk.Headless.Gpgx
                             CultureInfo.InvariantCulture),
                         options.EffectiveMovieLength,
                         sink,
-                        File.ReadAllBytes(options.RomPath));
+                        File.ReadAllBytes(options.RomPath),
+                        initializationTiming == null ? null : initializationTiming.Writer);
                 }
+                if (initializationTiming != null) initializationTiming.Complete();
                 session.StageFile(
                     CommandLineOptions.RunManifestFileName,
                     ExpandRunNewlines(result.RunManifestJson));
@@ -3273,6 +3279,7 @@ namespace BizHawk.Headless.Gpgx
             }
             catch (Exception exception)
             {
+                if (initializationTiming != null) initializationTiming.Dispose();
                 if (session != null)
                 {
                     session.Dispose();

@@ -45,6 +45,15 @@ PLC queue at their allowed service boundaries. Frame bounds, monotonic order,
 contiguous ordinals, and `sha256:` submission fingerprints are mandatory.
 Timing never supplies gameplay values or creates work.
 
+Full named stock S2 REV01 runs may opt into the existing run-root
+`initialization_timing.jsonl.gz`. The recorder emits `load_phase_timing` for
+the prepared `display_clear` phase only, starting with the masked ClearScreen
+and LoadTitleCard prefix and resuming at Level's DMA reset. Raw movie rows use
+the same physical coordinate as the manifest, including its gaps. A native
+zero-routine entry is recorded as `vint_0`. The observer emits only matching
+phase identity and ordered hold/service/resume observations. The initial
+bootstrap is excluded.
+
 Sonic CD stage traces may carry `vint_service_timing.jsonl`: one
 `{"event":"vint_not_serviced","raw_frame":N}` per trace row whose VBlank
 produced no observed V-INT entry, empty when none did. Only `scd` declares it;

@@ -112,7 +112,8 @@ namespace OpenGGF.BizHawk.Headless
             string recordingDate,
             int effectiveMovieLength,
             IRunSegmentSink segmentSink,
-            byte[] requiredDynamicArtRom)
+            byte[] requiredDynamicArtRom,
+            TextWriter initializationTiming = null)
         {
             if (requiredDynamicArtRom == null)
             {
@@ -123,7 +124,7 @@ namespace OpenGGF.BizHawk.Headless
             return CaptureCore(
                 movie, host, runId, sourceBk2, recordingDate,
                 effectiveMovieLength, segmentSink, requiredDynamicArtRom,
-                S2TraceIdentity.StockSonic2);
+                S2TraceIdentity.StockSonic2, initializationTiming);
         }
 
         /// <summary>
@@ -168,7 +169,7 @@ namespace OpenGGF.BizHawk.Headless
             string recordingDate,
             int effectiveMovieLength,
             IRunSegmentSink segmentSink,
-            byte[] loadQueueRom, S2TraceIdentity identity)
+            byte[] loadQueueRom, S2TraceIdentity identity, TextWriter initializationTiming = null)
         {
             if (movie == null)
             {
@@ -219,6 +220,9 @@ namespace OpenGGF.BizHawk.Headless
 
             try
             {
+                using (var initialization = initializationTiming == null ? null
+                    : new S2LevelLoadInitializationTimingObserver(host, loadQueueRom,
+                        () => state.HasRepresentedLevel))
                 using (IEnumerator<Bk2Frame> frames =
                     movie.OpenFrameStream().GetEnumerator())
                 {
@@ -245,6 +249,8 @@ namespace OpenGGF.BizHawk.Headless
                             + "; expected " + rowsConsumed + ".");
                     }
                     int frameNow = rowsConsumed;
+                    if (initialization != null)
+                        initialization.FlushFrame(rowsConsumed - 1, initializationTiming);
 
                     // Precondition 1 of the contract's S1/S2 lag-frame
                     // coverage audit: raw capture includes every physical
@@ -349,6 +355,7 @@ namespace OpenGGF.BizHawk.Headless
 
                     state.AppendLevelRow(frame, host);
                 }
+                if (initialization != null) initialization.VerifyComplete();
                 }
             }
             finally
@@ -474,6 +481,7 @@ namespace OpenGGF.BizHawk.Headless
 
             internal int EffectiveMovieLength { get; private set; }
             internal bool Started { get; private set; }
+            internal bool HasRepresentedLevel { get { return levelSegmentCount != 0; } }
             internal bool DetourActive { get; set; }
             internal int DynamicArtLogicalFrame { get; private set; }
 

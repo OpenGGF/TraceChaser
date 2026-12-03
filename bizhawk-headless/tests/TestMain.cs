@@ -164,6 +164,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             S1DynamicArtObserverTests.Register(tests);
             S1PlcHardwareTimingObserverTests.Register(tests);
             S1InitializationTimingObserverTests.Register(tests);
+            S2LevelLoadInitializationTimingObserverTests.Register(tests);
             S2DynamicArtObserverTests.Register(tests);
             GpgxHostTests.Register(tests);
             PreflightRunnerContractTests.Register(tests);
