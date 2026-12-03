@@ -589,7 +589,10 @@ namespace OpenGGF.BizHawk.Headless
                 }
                 if (arm.BonusStageType == null)
                 {
-                    string observation = PartialPass?.ObserveLevelRow(rowIndex);
+                    string moduleHold = null;
+                    string observation = PartialPass?.ObserveLevelRow(rowIndex, out moduleHold);
+                    if (moduleHold != null)
+                        WriteLine(hardwareTiming, moduleHold);
                     if (observation != null)
                     {
                         WriteLine(aux, observation);

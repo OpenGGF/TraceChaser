@@ -98,3 +98,15 @@ python3 traces/validate_v5_conformance.py contracts/v5
 To prove reproducibility, generate into a new external directory and compare
 the resulting tree byte-for-byte with `contracts/v5`; never regenerate over the
 committed authority.
+
+### S3K ordinary module-step hold
+
+An S3K level member in the `complete_run` profile may contain a
+`s3k_level_loop_module_hold` event in its hardware timing stream.
+It contains `event`, the held physical `raw_frame`, and the
+`vint_return_pc` shared with the native partial-pass observer.
+The audited returns are `$1AB04` in the object scan and `$5502C`
+in the screen-event palette scan. The two contiguous rows hold
+the gameplay clock and advance VInt and lag once. The preceding
+row starts the represented ordinary level iteration. An event comes
+before any readiness edges on its row and does not name a job.

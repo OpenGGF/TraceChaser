@@ -65,6 +65,8 @@ RESULTS_SETUP_FILE = "special_results_setup_timing.jsonl"
 RESULTS_SETUP_HANDLERS = {"results_setup_lag": "vint_lag", "results_setup_end": "vint_results"}
 RESULTS_SETUP_FIELDS = frozenset({"event", "raw_frame", "setup_ordinal", "submission_fingerprint", "handler"})
 VINT_SERVICE_GAMES = frozenset({"scd"})
+LEVEL_MODULE_HOLD = "s3k_level_loop_module_hold"
+LEVEL_MODULE_HOLD_FIELDS = frozenset({"event", "raw_frame", "vint_return_pc"})
 PARTIAL_OBJECT_PASS = "partial_object_pass"
 PARTIAL_OBJECT_PASS_FIELDS = frozenset({"event", "frame", "partial_frame", "vint_return_pc"})
 
@@ -152,7 +154,9 @@ class Validation:
             self.reject(path, "advertised partial_object_pass has no observations")
         timing = self.single_payload(fixture_directory, "hardware_timing.jsonl", required=False)
         if timing is not None and valid_trace_frame_count:
-            self.validate_timing(timing, trace_frame_count)
+            level_physics = physics if (game == "s3k" and profile == "complete_run"
+                                        and metadata.get("bonus_stage_type") is None) else None
+            self.validate_timing(timing, trace_frame_count, level_physics=level_physics)
         vint_service = self.single_payload(fixture_directory, VINT_SERVICE_FILE, required=False)
         if vint_service is not None:
             if game not in VINT_SERVICE_GAMES or profile != "scd_stage":
@@ -451,6 +455,29 @@ class Validation:
                 self.reject(path, f"partial_object_pass has invalid level, VInt or lag clocks at frame {completed_frame}")
             paired.update((raw_frame, completed_frame))
 
+    def validate_level_module_holds(self, path: Path, physics: Path, holds: list[int]) -> None:
+        content = self.read_text(physics)
+        if content is None:
+            return
+        columns = ("frame", "gameplay_frame_counter", "vblank_counter", "lag_counter")
+        try:
+            rows = [tuple(int(row[key], 16) for key in columns)
+                    for row in csv.DictReader(content.splitlines())]
+        except (csv.Error, ValueError, TypeError, KeyError):
+            self.reject(physics, "LevelLoop module holds require readable structural clocks")
+            return
+        for hold in holds:
+            if hold >= len(rows) or tuple(row[0] for row in rows[hold - 2:hold + 1]) != (hold - 2, hold - 1, hold):
+                self.reject(path, f"missing LevelLoop module-hold rows at frame {hold}")
+                continue
+            _, previous_level, _, _ = rows[hold - 2]
+            _, level, vint, lag = rows[hold - 1]
+            _, held_level, held_vint, held_lag = rows[hold]
+            if (min(previous_level, level, vint, lag, held_level, held_vint, held_lag) < 0
+                    or (level - previous_level) & 0xFFFF != 1 or held_level != level
+                    or (held_vint - vint) & 0xFFFF != 1 or (held_lag - lag) & 0xFFFF != 1):
+                self.reject(path, f"invalid LevelLoop module-hold clocks at frame {hold}")
+
     def validate_manifest_member_order(
         self, path: Path, manifest: dict[str, Any]
     ) -> None:
@@ -607,7 +634,8 @@ class Validation:
                         disc_windows: tuple[int, list[tuple[int, int]]] | None = None,
                         opening_window: tuple[int, int] | None = None,
                         load_windows: tuple[tuple[int, int], ...] = (),
-                        ending_window: tuple[int, int] | None = None) -> None:
+                        ending_window: tuple[int, int] | None = None,
+                        level_physics: Path | None = None) -> None:
         content = self.read_text(path)
         if content is None:
             return
@@ -618,18 +646,27 @@ class Validation:
         initial_errors = len(self.errors)
         disc_events: list[tuple[int, int, str, str]] = []
         load_counts: list[tuple[int, int, str, int]] = []
+        module_holds: list[int] = []
         ordinals: dict[str, int] = {}
         identities: set[tuple[str, int]] = set()
         for number, line in enumerate(content.splitlines(), start=1):
             if not line or line != line.strip():
                 self.reject(path, f"line {number} must be one compact JSON event")
                 continue
-            event = self.parse_timing_event(path, number, line, disc_windows is not None)
+            event = self.parse_timing_event(path, number, line, disc_windows is not None,
+                                            level_physics is not None)
             if event is None:
                 continue
             raw_frame, boundary, kind, ordinal, fingerprint, count = event
             if raw_frame >= frame_count:
                 self.reject(path, f"line {number} raw_frame {raw_frame} is outside [0, {frame_count})")
+            if kind == LEVEL_MODULE_HOLD:
+                ordering = (raw_frame, -1, 0, 0)
+                if previous is not None and ordering <= previous:
+                    self.reject(path, f"line {number} events must use canonical ordering")
+                previous = ordering
+                module_holds.append(raw_frame)
+                continue
             identity = (kind, ordinal)
             if identity in identities:
                 self.reject(path, f"line {number} has duplicate identity {kind}#{ordinal}")
@@ -646,6 +683,8 @@ class Validation:
                 load_counts.append((ordinal, raw_frame, fingerprint, count))
             elif disc_windows is not None:
                 disc_events.append((ordinal, raw_frame, boundary, fingerprint))
+        if module_holds and level_physics is not None and len(self.errors) == initial_errors:
+            self.validate_level_module_holds(path, level_physics, module_holds)
         if disc_windows is None or len(self.errors) != initial_errors:
             return
         first_row, required_entries = disc_windows
@@ -737,8 +776,8 @@ class Validation:
                 self.reject(path, f"line {number} raw_frame {raw_frame} ran a main loop; "
                                   "only a VBlank-only row can lose its V-INT")
 
-    def parse_timing_event(self, path: Path, number: int, line: str, disc_run: bool = False
-                           ) -> tuple[int, str | None, str, int, str, int | None] | None:
+    def parse_timing_event(self, path: Path, number: int, line: str, disc_run: bool = False,
+                           allow_module_hold: bool = False) -> tuple[int, str | None, str, int, str, int | None] | None:
         try:
             event = json.loads(line, object_pairs_hook=reject_duplicate_keys)
         except (json.JSONDecodeError, ValueError) as error:
@@ -747,6 +786,15 @@ class Validation:
         if not isinstance(event, dict):
             self.reject(path, f"line {number} must be a JSON object")
             return None
+        if event.get("event") == LEVEL_MODULE_HOLD:
+            row = event.get("raw_frame")
+            pc = event.get("vint_return_pc")
+            if (not allow_module_hold or set(event) != LEVEL_MODULE_HOLD_FIELDS
+                    or type(row) is not int or row < 2
+                    or type(pc) is not int or pc not in {0x1AB04, 0x5502C}):
+                self.reject(path, f"line {number} has invalid LevelLoop module-hold evidence")
+                return None
+            return row, None, LEVEL_MODULE_HOLD, 0, "", None
         if event.get("event") == STAGE_LOAD_COUNT:
             if not disc_run:
                 self.reject(path, f"line {number} stage-load count requires a Sonic CD run root")

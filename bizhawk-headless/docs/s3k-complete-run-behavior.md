@@ -1306,3 +1306,15 @@ complete-run and run mode" section for the verified capture commands and
 measured cost. This closes the S3K complete-run migration: every Lua
 recorder in the fleet (S1, S2, S3K standard, S3K complete-run) now has a
 byte-parity-gated native port.
+
+### Ordinary level-loop module step after a held interrupt
+
+The complete-run observer also uses the zero-routine interrupt's
+`vint_return_pc` to classify an ordinary level-loop module step. It
+brackets the real loop body after `Wait_VSync` and before
+`Process_Kos_Module_Queue`, checks that the routine returns on the
+held-counter row, and writes the separate `s3k_level_loop_module_hold`
+structural timing record. The two audited cuts are `loc_1AB04`
+(`sonic3k.asm:36024-36034`) and `loc_5502C`
+(`sonic3k.asm:112726-112748`). A return after the module call cannot
+mark a hold. No object or queue state is written into this timing event.

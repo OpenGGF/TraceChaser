@@ -5,8 +5,8 @@ using System.Security.Cryptography;
 
 namespace OpenGGF.BizHawk.Headless
 {
-    /// <summary>Observes completed LevelLoop samples after a VInt_0 interruption
-    /// in the audited sprite scaler. The event is comparison evidence only.</summary>
+    /// <summary>Shares the native VInt_0 saved-PC observation between the
+    /// comparison-only sprite scaler pair and the ordinary KosM tail cut.</summary>
     internal sealed class S3kPartialObjectPassObserver : IDisposable
     {
         private const uint ScalerStart = 0x246DA; // sub_246DA
@@ -17,10 +17,15 @@ namespace OpenGGF.BizHawk.Headless
         private int interruptedAt = -1;
         private int finishedAt = -1;
         private uint returnPc;
+        private int moduleStepPendingSince = -1;
+        private int moduleStepAt = -1;
+        private int moduleInterruptAt = -1;
+        private uint moduleReturnPc;
         private int previousRow = -1;
         private int previousPhysicalFrame = -1;
         private int previousLevelCounter;
         private int previousLag;
+        private int previousVint;
 
         internal static S3kPartialObjectPassObserver TryOpen(IGpgxHost host, byte[] rom)
         {
@@ -50,18 +55,33 @@ namespace OpenGGF.BizHawk.Headless
                     if (interruptedAt == host.CompletedFrame && returnPc != 0)
                         finishedAt = interruptedAt;
                 }));
+                // LevelLoop after Wait_VSync, through the JSR of
+                // Process_Kos_Module_Queue (sonic3k.asm:7921-7940).
+                hooks.Add(host.RegisterExecuteCallback(0x6520, () =>
+                    moduleStepPendingSince = host.CompletedFrame));
+                hooks.Add(host.RegisterExecuteCallback(0x6576, () =>
+                    moduleStepPendingSince = -1));
+                hooks.Add(host.RegisterExecuteCallback(0x657C, () =>
+                    moduleStepAt = host.CompletedFrame));
                 // VInt (sonic3k.asm:532-536), before its register save.
                 hooks.Add(host.RegisterExecuteCallback(0x584, () =>
                 {
                     int frame = host.CompletedFrame;
-                    if (objectPassStartedAt < 0 || frame != objectPassStartedAt + 1
-                        || host.ReadMainRamByte(0xF62A) != 0) return;
+                    bool insideObjectPass = objectPassStartedAt >= 0 && frame == objectPassStartedAt + 1;
+                    bool beforeModuleStep = moduleStepPendingSince >= 0 && frame == moduleStepPendingSince + 1;
+                    if ((!insideObjectPass && !beforeModuleStep) || host.ReadMainRamByte(0xF62A) != 0) return;
                     int sp = (int)(registers.ReadCpuRegister("M68K A7") & 0xFFFF);
                     uint pc = S3KRam.U32(host, (sp + 2) & 0xFFFF);
-                    if (pc < ScalerStart || pc >= ScalerEnd) return;
-                    // Repeated services within one advance cannot certify a single slice.
-                    returnPc = interruptedAt == frame ? 0 : pc;
-                    interruptedAt = frame;
+                    if (insideObjectPass && pc >= ScalerStart && pc < ScalerEnd)
+                    {
+                        returnPc = interruptedAt == frame ? 0 : pc;
+                        interruptedAt = frame;
+                    }
+                    if (beforeModuleStep && IsAuditedModuleCut(pc))
+                    {
+                        moduleReturnPc = moduleInterruptAt == frame ? 0 : pc;
+                        moduleInterruptAt = frame;
+                    }
                 }));
             }
             catch
@@ -76,11 +96,20 @@ namespace OpenGGF.BizHawk.Headless
             previousRow = -1;
         }
 
-        internal string ObserveLevelRow(int row)
+        // Reviewed callees of the pre-KosM body. Both cuts return to the
+        // same LevelLoop: Process_Sprites' slot step (sonic3k.asm:36024-36034)
+        // and ScreenEvents' palette-region search (112744-112748).
+        private static bool IsAuditedModuleCut(uint pc)
+        {
+            return pc == 0x1AB04 || pc == 0x5502C;
+        }
+
+        internal string ObserveLevelRow(int row, out string moduleHold)
         {
             int physicalFrame = host.CompletedFrame;
             int levelCounter = S3KRam.U16(host, S3KRam.LevelFrameCounter);
             int lag = S3KRam.U16(host, S3KRam.LagFrameCount);
+            int vint = S3KRam.U16(host, S3KRam.VblankWord);
             bool finishedHere = returnPc != 0
                 && finishedAt == physicalFrame - 1 && interruptedAt == finishedAt;
             bool adjacentHeldRow = previousRow >= 0 && row == previousRow + 1
@@ -93,10 +122,18 @@ namespace OpenGGF.BizHawk.Headless
                     + "\"partial_frame\":{1},\"vint_return_pc\":{2}}}",
                     row, previousRow, returnPc)
                 : null;
+            moduleHold = row >= 2 && adjacentHeldRow && ((vint - previousVint) & 0xFFFF) == 1
+                && moduleReturnPc != 0
+                && moduleInterruptAt == physicalFrame - 1 && moduleStepAt == moduleInterruptAt
+                ? string.Format(CultureInfo.InvariantCulture,
+                    "{{\"event\":\"s3k_level_loop_module_hold\",\"raw_frame\":{0},\"vint_return_pc\":{1}}}",
+                    row, moduleReturnPc)
+                : null;
             previousRow = row;
             previousPhysicalFrame = physicalFrame;
             previousLevelCounter = levelCounter;
             previousLag = lag;
+            previousVint = vint;
             return observation;
         }
 
