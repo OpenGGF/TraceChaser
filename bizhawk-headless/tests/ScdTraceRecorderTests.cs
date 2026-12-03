@@ -59,6 +59,82 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("Scd timing payload is compressed even when empty", CompressesEmptyTiming));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects two V-INT entries in one frame", RejectsTwoEntriesInOneFrame));
             tests.Add(new TestMain.TestCase("ScdTraceCaptureRunner rejects a V-INT vector change during recording", RejectsVectorChange));
+            tests.Add(new TestMain.TestCase("ScdEndingRunTail rejects an act 3 member that closes off its native exit row",
+                () => EndingTail(offExitRow: true)));
+            tests.Add(new TestMain.TestCase("ScdEndingRunTail rejects a movie truncated inside the ending film",
+                () => EndingTail(offExitRow: false)));
+        }
+
+        private static void Words(byte[] bytes, int at, params int[] words)
+        {
+            for (int i = 0; i < words.Length; i++)
+            {
+                bytes[at + i * 2] = (byte)(words[i] >> 8);
+                bytes[at + i * 2 + 1] = (byte)words[i];
+            }
+        }
+
+        /// <summary>
+        /// The act 3 exit and ending sites are planted from the scddisasm encodings cited in ScdEndingRunTail; the
+        /// observed order follows objects/r8/amy_rose.asm:114-117, common/main.asm:15-77 and IPX.asm:283-326,1372-1373.
+        /// </summary>
+        private static void EndingTail(bool offExitRow)
+        {
+            var host = new FakeS1Host(null);
+            var wordRam = new FakeWordRam();
+            Words(wordRam.Bytes, 0x2000, 0x08F9, 0x0007, 0x00FF, 0x152E, 0x33FC, 0x0001, 0x00FF, 0x1502, 0x4E75);
+            Words(wordRam.Bytes, 0x2100, 0x4279, 0x00FF, 0x1580, 0x0C39, 0x007F, 0x00FF, 0x0F20);
+            Words(wordRam.Bytes, 0x2200, 0x0C39, 0x0002, 0x00FF, 0x1507, 0x6606, 0x08B9, 0x0007, 0x00FF, 0x152E, 0x4E75);
+            Words(host.Ram, 0x0310, 0x6100, 0x0100, 0x7015, 0x6100);                    // RunR8 tail
+            Words(host.Ram, 0x0B96, 0x4E90, 0x13C0, 0x00FF, 0x0F00);                    // RunMMD return
+            foreach (var branch in new[] { new[] { 0x0400, 0x0000, 0x0093 }, new[] { 0x0480, 0x007F, 0x0094 } })
+                Words(host.Ram, branch[0], 0x13FC, branch[1], 0x00FF, 0x0F24, 0x303C, branch[2], 0x6100, 0x0B00,
+                    0x4A39, 0x00FF, 0x0F00, 0x6BE8, 0x4E75);                            // GameDone branch, then rts
+            host.Ram[0x1507] = 2;
+            var discWork = new Dictionary<string, string>
+            {
+                { "ENDING", "sha256:" + new string('1', 64) }, { "BADEND.STM", "sha256:" + new string('2', 64) },
+                { "GOODEND.STM", "sha256:" + new string('3', 64) }, { "TITLEM", "sha256:" + new string('4', 64) },
+            };
+            using (var tail = new ScdEndingRunTail(host, wordRam, discWork, 100))
+            {
+                host.FireExecuteCallback(0x202000);                                     // Amy Rose sets the exit
+                tail.CloseRow(100);
+                host.SetU16(0x1502, 1);
+                host.Ram[0x152E] = 0x82;
+                host.FireExecuteCallback(0x202100);                                     // InitStage in row 101
+                if (offExitRow)
+                {
+                    AssertEx.Throws<InvalidDataException>(() => tail.SourceClosed(102), "without its native next-level exit");
+                    return;
+                }
+                tail.SourceClosed(101);
+                tail.CloseRow(101);
+                host.FireExecuteCallback(0x20220A);                                     // act 3 return
+                host.FireExecuteCallback(0xFF0B98);                                     // RunMMD return code
+                host.Ram[0x1508] = 1;
+                host.FireExecuteCallback(0xFF0314);                                     // RunR8 with lives
+                host.SetU32(ScdVIntServiceObserver.Level6TargetRam, 0xFF0BE4);
+                tail.CloseRow(102);
+                host.FireExecuteCallback(0xFF0400);                                     // GameDone: bad ending
+                host.SetU32(0x2000, 0x4EF900FF);
+                host.SetU16(0x2004, 0x2020);
+                host.SetU32(0x2010, 0x456E6469);
+                host.SetU32(0x2020, 0x4278FA40);
+                host.SetU32(0x20D2, 0x4278FA40);
+                host.SetU32(ScdVIntServiceObserver.Level6TargetRam, 0xFF27F8);
+                host.FireExecuteCallback(0xFF2020);                                     // ENDING.MMD Start
+                tail.CloseRow(103);
+                host.FireExecuteCallback(0xFF20D2);                                     // first whole bank
+                tail.CloseRow(104);
+                AssertEx.Equal(true, tail.Committed);
+                AssertEx.Throws<InvalidDataException>(() =>
+                {
+                    int ordinal = 0;
+                    tail.Finish(null, null, "2026-12-03", false, new JArray(), new JArray(), new List<string>(),
+                        ref ordinal, 105);
+                }, "must finish inside its naturally returning TITLEM");
+            }
         }
 
         private static void StageLoadCount(int postClear, string fault)
