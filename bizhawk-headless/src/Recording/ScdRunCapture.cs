@@ -156,9 +156,9 @@ namespace OpenGGF.BizHawk.Headless
                             segments.Add(active.Finish(inputs, date, compress));
                             active = null;
                             // RunR8 returns from Metallic Madness act 3 into GameDone (IPX.asm:283-326).
-                            if (StageFile(previousStage).StartsWith("R83", StringComparison.Ordinal))
+                            if (ending != null)
                             {
-                                ending = new ScdEndingRunTail(host, stagePrograms, sourceEnd);
+                                ending.SourceClosed(sourceEnd);
                                 ending.CloseRow(index);
                             }
                         }
@@ -185,6 +185,8 @@ namespace OpenGGF.BizHawk.Headless
                             AddTransition(transitions, segments.Count, "new_game", title.End);
                         }
                         active = new SegmentCapture(output, segments.Count, index + 1, start, host, wordRam);
+                        if (StageFile(start).StartsWith("R83", StringComparison.Ordinal))
+                            ending = new ScdEndingRunTail(host, wordRam, stagePrograms, index + 1);
                         specialIndex = -1;
                         warpPeriod = -1;
                         specialStage = false;

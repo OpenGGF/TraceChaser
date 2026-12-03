@@ -757,9 +757,14 @@ stream-progress records.
 A `--scd-run` movie that clears a Metallic Madness act 3 (`R83C` or `R83D`)
 continues into the natural ending when IPX falls through `RunR8` to
 `GameDone`. The movie must then end on an armed service in the returning
-title. The recorder qualifies IPX's restored V-INT after the act 3 program
-returns and `GameDone`'s resident bad or good ending branch with its
-`endingID`. It then observes ENDING.MMD's Start, Start's first return from
+title. The recorder hooks the act 3 program when its member starts. It
+qualifies the native exit: the post-boss Amy Rose object sets the warp bit
+and `restart_stage` (`loc_20D13C`), and `StageMainLoop` re-enters
+`InitStage` in the row that closes the member. The recorder rejects a member
+that closes on any other row. It then observes `InitStageClearWarp`'s act 3
+return, `RunMMD` storing the program's return code, `RunR8` continuing with
+lives left, IPX's restored V-INT, and `GameDone`'s resident bad or good
+ending branch with its `endingID`. It then observes ENDING.MMD's Start, Start's first return from
 `Ending_WaitWordRamSwap` with ENDING.MMD's V-INT installed, the resident image
 program's V-INT, the natural return to IPX and TITLEM's first armed VSync.
 The final `scd_title` member follows an `ending_return` transition. The
