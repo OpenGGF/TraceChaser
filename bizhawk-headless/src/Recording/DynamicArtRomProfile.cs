@@ -136,6 +136,17 @@ namespace OpenGGF.BizHawk.Headless
                 new OpcodeWindow("process-dma-queue", 0x14AC,
                     0x4B, 0xF9, 0x00, 0xC0, 0x00, 0x04, 0x43, 0xF8,
                     0xDC, 0x00),
+                new OpcodeWindow("level-discard-dma", 0x4030,
+                    0x42, 0x78, 0xDC, 0x00, 0x21, 0xFC, 0xFF, 0xFF, 0xDC, 0x00, 0xDC, 0xFC),
+                new OpcodeWindow("halfpipe-discard-dma", 0x50C2,
+                    0x43, 0xF8, 0xD0, 0x00, 0x70, 0x00, 0x32, 0x3C, 0x03, 0x00,
+                    0x22, 0xC0, 0x51, 0xC9, 0xFF, 0xFC, 0x43, 0xF8, 0xAC, 0x00),
+                new OpcodeWindow("halfpipe-results-discard-dma", 0x5322,
+                    0x42, 0x78, 0xDC, 0x00, 0x21, 0xFC, 0xFF, 0xFF, 0xDC, 0x00, 0xDC, 0xFC),
+                new OpcodeWindow("two-player-results-discard-dma", 0x7E36,
+                    0x42, 0x78, 0xDC, 0x00, 0x21, 0xFC, 0xFF, 0xFF, 0xDC, 0x00, 0xDC, 0xFC),
+                new OpcodeWindow("level-select-discard-dma", 0x8C30,
+                    0x42, 0x78, 0xDC, 0x00, 0x21, 0xFC, 0xFF, 0xFF, 0xDC, 0x00, 0xDC, 0xFC),
                 new OpcodeWindow("sonic-decision-entry", 0x1B848,
                     0x70, 0x00, 0x10, 0x28, 0x00, 0x1A, 0xB0, 0x38,
                     0xF7, 0x66),
@@ -177,7 +188,7 @@ namespace OpenGGF.BizHawk.Headless
                     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00),
                 new OpcodeWindow("tails-art", 0x64320,
                     0x00, 0x00, 0x00, 0x00, 0x00, 0x0D, 0xDB, 0x00)
-            });
+            }, dmaDiscardSites: new[] { 0x4030, 0x50D2, 0x5322, 0x7E36, 0x8C30 });
 
         // KiS2 gameRevision=3, fixBugs=0. LoadSonicDynPLC converts all
         // S&K DPLC runs into one RAM buffer before its QueueDMATransfer tail call.
@@ -214,6 +225,15 @@ namespace OpenGGF.BizHawk.Headless
                     0x22,0x78,0xDC,0xFC,0xB2,0xFC,0xDC,0xFC),
                 new OpcodeWindow("accepted-and-process", 0x3011B4,
                     0x4E,0x75,0x4B,0xF9,0x00,0xC0,0x00,0x04,0x43,0xF8,0xDC,0x00),
+                new OpcodeWindow("level-discard-dma", 0x303B00,
+                    0x42, 0x78, 0xDC, 0x00, 0x21, 0xFC, 0xFF, 0xFF, 0xDC, 0x00, 0xDC, 0xFC),
+                new OpcodeWindow("halfpipe-discard-dma", 0x304B68,
+                    0x43, 0xF8, 0xD0, 0x00, 0x70, 0x00, 0x32, 0x3C, 0x03, 0x00,
+                    0x22, 0xC0, 0x51, 0xC9, 0xFF, 0xFC, 0x43, 0xF8, 0xAC, 0x00),
+                new OpcodeWindow("halfpipe-results-discard-dma", 0x304DCA,
+                    0x42, 0x78, 0xDC, 0x00, 0x21, 0xFC, 0xFF, 0xFF, 0xDC, 0x00, 0xDC, 0xFC),
+                new OpcodeWindow("level-select-discard-dma", 0x30771E,
+                    0x42, 0x78, 0xDC, 0x00, 0x21, 0xFC, 0xFF, 0xFF, 0xDC, 0x00, 0xDC, 0xFC),
                 new OpcodeWindow("pilot", 0x333D9E, 0x4E,0xF9,0x00,0x31,0x74,0x1A),
                 new OpcodeWindow("tails-pilot", 0x333DA4,
                     0x10,0x3B,0x00,0x0C,0x4E,0xF9,0x00,0x31,0x76,0x40),
@@ -226,7 +246,8 @@ namespace OpenGGF.BizHawk.Headless
                     0x00,0x00,0x00,0x00,0x00,0x0D,0xDB,0x00),
                 new OpcodeWindow("ss-decision", 0x32CCF0, 0x70,0x00,0x10,0x28,0x00,0x1A,0xB0,0x14,0x67,0x3E),
                 new OpcodeWindow("ss-return", 0x32CD38, 0x4E,0x75)
-            }, 0x301158, 0x317540);
+            }, 0x301158, 0x317540,
+            new[] { 0x303B00, 0x304B78, 0x304DCA, 0x30771E });
 
         public sealed class GameProfile
         {
@@ -240,7 +261,7 @@ namespace OpenGGF.BizHawk.Headless
                 ArtSpan[] artSpans,
                 VramBank[] vramBanks,
                 OpcodeWindow[] opcodeWindows, int queueEntry = 0x144E,
-                int ramConversionTable = 0)
+                int ramConversionTable = 0, int[] dmaDiscardSites = null)
             {
                 QueueEntry = queueEntry;
                 RamConversionTable = ramConversionTable;
@@ -248,6 +269,7 @@ namespace OpenGGF.BizHawk.Headless
                 DecisionWindows = Freeze(decisionWindows);
                 AcceptedDmaReturn = acceptedDmaReturn;
                 VBlankCompletionSites = Freeze(vBlankCompletionSites);
+                DmaDiscardSites = Freeze(dmaDiscardSites ?? new int[0]);
                 Ram = ram;
                 DplcTables = Freeze(dplcTables);
                 ArtSpans = Freeze(artSpans);
@@ -261,6 +283,7 @@ namespace OpenGGF.BizHawk.Headless
             public ReadOnlyCollection<DecisionWindow> DecisionWindows { get; private set; }
             public int AcceptedDmaReturn { get; private set; }
             public ReadOnlyCollection<int> VBlankCompletionSites { get; private set; }
+            public ReadOnlyCollection<int> DmaDiscardSites { get; private set; }
             public RamLayout Ram { get; private set; }
             public ReadOnlyCollection<DplcTable> DplcTables { get; private set; }
             public ReadOnlyCollection<ArtSpan> ArtSpans { get; private set; }

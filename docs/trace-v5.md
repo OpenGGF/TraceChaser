@@ -56,6 +56,15 @@ Run manifests own ordered `segments`, `transitions`, and
 directories must agree with their metadata, and every run includes the gap
 array even when empty.
 
+The player dynamic-art journal records `submitted`, `completed`, and, for the
+Sonic 2 DMA queue, `discarded` phases. A discard retires the outstanding transfer
+at the verified ROM queue-clear callback. It retains the original transfer ID,
+submission origin, owner, mapping frame and request descriptors. These requests
+describe the work removed from the queue. `completed` records work serviced by
+the native draw-art transfer routine. Discards and completions use the same
+ledger and ordering rules in auxiliary rows and run gaps, with distinct
+ROM callback sites for each phase. This is a schema 5 comparison event.
+
 ## Executable contract
 
 `contracts/v5/manifest.json` inventories accept/reject fixtures, exact stored

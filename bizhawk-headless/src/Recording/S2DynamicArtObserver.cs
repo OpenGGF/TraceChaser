@@ -168,6 +168,11 @@ namespace OpenGGF.BizHawk.Headless
                 (uint)profile.AcceptedDmaReturn, OnQueueReturn));
             registrations.Add(host.RegisterExecuteCallback(
                 (uint)profile.VBlankCompletionSites[0], OnProcessDmaQueue));
+            foreach (int site in profile.DmaDiscardSites)
+            {
+                registrations.Add(host.RegisterExecuteCallback((uint)site,
+                    () => RetireDmaBatches(DynamicArtTransferPhase.Discarded, site)));
+            }
         }
 
         public void ArmSegment()
@@ -625,22 +630,34 @@ namespace OpenGGF.BizHawk.Headless
             {
                 deferredObjectDecisionInterrupted = true;
             }
+            int queueHead = profile.Ram.DmaCommandBuffer;
+            if (ledger.Count != 0 && host.ReadMainRamByte(queueHead) == 0
+                && host.ReadMainRamByte(queueHead + 1) == 0)
+            {
+                throw new InvalidOperationException(
+                    "ProcessDMAQueue found an empty native queue with pending player DMA");
+            }
+            RetireDmaBatches(DynamicArtTransferPhase.Completed, profile.VBlankCompletionSites[0]);
+        }
+
+        private void RetireDmaBatches(DynamicArtTransferPhase phase, int callbackPc)
+        {
             if (activeQueueAttempt != null
                 || (activeDecision != null
                     && activeDecision.AcceptedRequests.Count != 0))
             {
                 throw new InvalidOperationException(
-                    "ProcessDMAQueue overlapped accepted current-decision work");
+                    "DMA retirement overlapped accepted current-decision work");
             }
             while (ledger.Count != 0)
             {
                 DynamicArtTransferDescriptor descriptor = ledger[0];
                 List<DynamicArtTransferDescriptor> before = CopyLedger(ledger);
                 ledger.RemoveAt(0);
-                AddRawEdge(descriptor.TransferId, DynamicArtTransferPhase.Completed,
+                AddRawEdge(descriptor.TransferId, phase,
                     descriptor.Owner, descriptor.SubmissionOrigin,
                     descriptor.MappingFrame, descriptor.Requests,
-                    profile.VBlankCompletionSites[0], before, false);
+                    callbackPc, before, false);
             }
         }
 
@@ -882,7 +899,7 @@ namespace OpenGGF.BizHawk.Headless
             {
                 RawEdge raw = bufferedEdges[index];
                 if (raw.Origin != DynamicArtSubmissionOrigin.Segment
-                    && !(raw.Phase == DynamicArtTransferPhase.Completed
+                    && !(raw.Phase != DynamicArtTransferPhase.Submitted
                         && raw.Origin == DynamicArtSubmissionOrigin.RunGap
                         && inheritedRunGapTransferIds.Contains(raw.TransferId)))
                 {

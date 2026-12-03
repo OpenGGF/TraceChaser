@@ -9,6 +9,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
         private const int QueueEntry = 0x144E;
         private const int QueueReturn = 0x14AA;
         private const int ProcessQueue = 0x14AC;
+        private const int LevelDiscardsQueue = 0x4030;
         private const int SonicEntry = 0x1B848;
         private const int SonicPart2Entry = 0x1B84E;
         private const int SonicReturn = 0x1B89A;
@@ -50,6 +51,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase(
                 "S2DynamicArtObserver retires player batches in mixed FIFO order at ProcessDMAQueue",
                 RetiresMixedFifoInOrder));
+            tests.Add(new TestMain.TestCase(
+                "S2DynamicArtObserver records Level queue clear as a discard on its own row",
+                RecordsLevelDiscard));
             tests.Add(new TestMain.TestCase(
                 "S2DynamicArtObserver forwards lifecycle order across lag and terminal rows",
                 ForwardsAcrossLagAndTerminalRows));
@@ -151,7 +155,11 @@ namespace OpenGGF.BizHawk.Headless.Tests
             host.SetRegister("M68K D2", (uint)destination);
             host.SetRegister("M68K D3", (uint)(length / 2));
             host.Fire(0x301158);
-            if (accepted) WriteU32(host.Ram, 0xDCFC, 0xDC0E);
+            if (accepted)
+            {
+                host.SetByte(0xDC00, 0x94);
+                WriteU32(host.Ram, 0xDCFC, 0xDC0E);
+            }
             host.Fire(0x3011B4);
         }
 
@@ -516,6 +524,38 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     envelope.Edges[0].Phase);
                 AssertEx.Equal(TailsReturn, envelope.Edges[0].RomCallbackPc);
                 AssertEx.Equal(true, observer.TailsPilotDirectPart2Observed);
+            }
+        }
+
+        private static void RecordsLevelDiscard()
+        {
+            var host = new FakeHost();
+            byte[] rom = CreateRom();
+            DefineLevelDplc(rom, 4, new[] { 0x0000 });
+            int rawFrame = 12;
+            using (var observer = new S2DynamicArtObserver(rom, host, () => rawFrame))
+            {
+                observer.ArmSegment();
+                BeginDecision(host, SonicEntry, S2Ram.PlayerBase, 4, 0xF766, 0);
+                Queue(host, 0x50000, 0xF000, 0x10, true);
+                host.Fire(SonicReturn);
+                var submission = observer.PublishRow(12, false).Edges[0];
+                observer.EndSegment();
+
+                rawFrame = 13;
+                host.Fire(LevelDiscardsQueue);
+                host.SetByte(0xDC00, 0);
+                rawFrame = 14;
+                host.Fire(ProcessQueue);
+                var gap = observer.PublishGap();
+                AssertEx.Equal(1, gap.Count);
+                AssertEx.Equal(submission.TransferId, gap[0].Edge.TransferId);
+                AssertEx.Equal(DynamicArtTransferPhase.Discarded, gap[0].Edge.Phase);
+                AssertEx.Equal(LevelDiscardsQueue, gap[0].Edge.RomCallbackPc);
+                AssertEx.Equal(13, gap[0].Edge.MovieLogicalFrame);
+                AssertEx.Equal(4, gap[0].Edge.MappingFrame);
+                AssertEx.Equal(1, gap[0].Edge.Requests.Count);
+                AssertEx.Equal(0, gap[0].AfterLedgerDescriptors.Count);
             }
         }
 
@@ -999,6 +1039,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             if (accepted)
             {
                 int before = ReadU32(host.Ram, 0xDCFC);
+                if ((before & 0xFFFF) == 0xDC00) host.SetByte(0xDC00, 0x94);
                 WriteU32(host.Ram, 0xDCFC, before + 14);
             }
             host.Fire(QueueReturn);
