@@ -33,6 +33,7 @@ namespace OpenGGF.BizHawk.Headless
         private bool initialServiceCutOpen;
         private bool presentationServiceCutOpen;
         private bool validateRemainingObjectCallbacks;
+        private bool dryObjectTailCut;
         private string lastObjectTailDiagnostic = "no object-tail callback observed";
 
         public S3kInitializationTimingObserver(IGpgxHost host, byte[] rom, Func<string, string> fingerprint)
@@ -66,15 +67,20 @@ namespace OpenGGF.BizHawk.Headless
                     events.BeginLoad(); Begin("display_clear"); loading = true;
                     frameLoadOrdinal = events.CurrentRepresentedLoadOrdinal;
                 });
-                Register(host, 0x62CC, () => {
+                Action closeDisplayClear = () => {
                     if (loading && events.ActivePhase == "display_clear") events.ResumePhase();
-                });
+                };
+                Register(host, 0x62CC, closeDisplayClear);
+                // The no-title branch reaches loc_62FE before LoadLevelLoadBlock's
+                // regular VInt_C wait at loc_7870 (sonic3k.asm:7762-7789,9772-9780).
+                Register(host, 0x62FE, closeDisplayClear);
                 Register(host, 0x6326, () => { if (loading) Begin("level_data_decode"); });
                 Register(host, 0x632C, () => Transition("level_data_decode", "level_setup"));
                 Register(host, 0x6468, () => {
                     if (!loading) return;
                     initialServiceCutOpen = false;
                     validateRemainingObjectCallbacks = false;
+                    dryObjectTailCut = false;
                     Transition("level_setup", "initial_placement");
                 });
                 // The real placement/ring-scan prefix precedes any object
@@ -128,7 +134,7 @@ namespace OpenGGF.BizHawk.Headless
                 });
                 Register(host, 0x608, () => {
                     if (events.ActivePhase == "initial_objects" && !initialServiceCutOpen) {
-                        if (!IsBetweenObjectCallbacks(host))
+                        if (!IsReviewedObjectTailCut(host))
                             throw new InvalidOperationException("unsupported initial-object interrupt placement at BK2 row "
                                 + host.CompletedFrame + "; " + lastObjectTailDiagnostic);
                         // Commuting this service past the remaining callbacks is
@@ -139,8 +145,10 @@ namespace OpenGGF.BizHawk.Headless
                         presentationServiceCutOpen = true;
                         validateRemainingObjectCallbacks = true;
                     }
-                    if (events.ActivePhase == "initial_presentation" && !presentationServiceCutOpen)
-                        throw new InvalidOperationException("unsupported initial-presentation interrupt after animation entry");
+                    if (events.ActivePhase == "initial_presentation" && !presentationServiceCutOpen
+                        && !IsReviewedPostAnimationCut(host))
+                        throw new InvalidOperationException("unsupported initial-presentation interrupt after animation entry at BK2 row "
+                            + host.CompletedFrame + "; " + lastObjectTailDiagnostic);
                     events.ObserveZeroRoutineInterrupt();
                 });
             }
@@ -205,7 +213,7 @@ namespace OpenGGF.BizHawk.Headless
             return value;
         }
 
-        private bool IsBetweenObjectCallbacks(IGpgxHost host)
+        private bool IsReviewedObjectTailCut(IGpgxHost host)
         {
             var cpu = host as ICpuRegisterReader;
             if (cpu == null) return false;
@@ -217,8 +225,16 @@ namespace OpenGGF.BizHawk.Headless
             // These observations never enter an accepted timing event.
             lastObjectTailDiagnostic = "IRQ PC=" + pc.ToString("X6")
                 + " A0=" + pointer.ToString("X8") + " D7=" + count;
-            if (pc != 0x1AAFC && pc != 0x1AAFE && pc != 0x1AB00
-                && pc != 0x1AB02 && pc != 0x1AB04 && pc != 0x1AB08) return false;
+            const uint AddToDmaQueue = 0x1526;
+            const uint SkimDmaReturn = 0x3852E;
+            const uint SkimMain = 0x384B2;
+            const uint CallbackReturn = 0x1AB04;
+            const uint ResetPlayerHistoryLoop = 0x10DF4;
+            const uint DashDustInit = 0x18B54;
+            bool betweenCallbacks = pc == 0x1AAFC || pc == 0x1AAFE || pc == 0x1AB00
+                || pc == 0x1AB02 || pc == CallbackReturn || pc == 0x1AB08;
+            if (!betweenCallbacks && pc != AddToDmaQueue
+                && pc != ResetPlayerHistoryLoop && pc != DashDustInit) return false;
             if ((pointer & 0xFFFF0000) != 0xFFFF0000
                 && (pointer & 0xFFFF0000) != 0x00FF0000) return false;
             int current = (int)(pointer & 0xFFFF);
@@ -228,10 +244,77 @@ namespace OpenGGF.BizHawk.Headless
             // At DBF the LEA has advanced A0 but D7 has not decremented.
             int remaining = (end - current) / S3KRam.ObjectSlotSize;
             if (pc != 0x1AB08) remaining--;
-            return remaining >= 0 && count == (uint)remaining;
+            if (remaining < 0 || count != (uint)remaining) return false;
+            if (betweenCallbacks) {
+                // VInt_0_NoWater does not change the inputs to the reviewed dry
+                // callbacks or drain their queued art (sonic3k.asm:633-670).
+                dryObjectTailCut = host.ReadMainRamByte(0xF730) == 0;
+                return true;
+            }
+
+            // HCZWaterSplash_QueueSkimDma (sonic3k.asm:75398-75403) calls
+            // Add_To_DMA_Queue before tail-jumping to Sprite_OnScreen_Test.
+            // Those two suffixes read neither clock nor RNG. VInt_0 only
+            // publishes palette/water control here and cannot spend the DMA
+            // submission (VInt_0_Level, sonic3k.asm:606-630). Verify both
+            // saved return addresses and the live routine so another queue
+            // caller cannot claim this cut. All later object dispatches
+            // still need independent closure validation.
+            uint returnPc = RamLong(host, stack + 66);
+            uint callerReturnPc = RamLong(host, stack + 70);
+            uint objectRoutine = RamLong(host, current);
+            lastObjectTailDiagnostic += " return=" + returnPc.ToString("X6")
+                + " parent=" + callerReturnPc.ToString("X6")
+                + " object=" + objectRoutine.ToString("X6");
+            if (pc == ResetPlayerHistoryLoop) {
+                // Sonic_Init -> Reset_Player_Position_Array (sonic3k.asm:
+                // 21967-21977,22202-22218). The suffix fills RAM and returns.
+                // Verify the callback's real slot, routine and returns before
+                // admitting only the dry interrupt. Its observed later SST
+                // dispatches still require independent closure validation.
+                dryObjectTailCut = current == S3KRam.PlayerBase && objectRoutine == 0x10A94
+                    && host.ReadMainRamByte(current + 5) == 2
+                    && returnPc == 0x10BAC && callerReturnPc == CallbackReturn
+                    && host.ReadMainRamByte(0xF730) == 0;
+                return dryObjectTailCut;
+            }
+            if (pc == DashDustInit) {
+                // The first DashDust routine initializes local sprite state,
+                // then reads player state and queues DPLC (sonic3k.asm:
+                // 33994-34113). A dry zero routine doesn't affect those inputs
+                // or spend queued DMA. Verify both native returns.
+                dryObjectTailCut = objectRoutine == 0x18B3E && host.ReadMainRamByte(current + 5) == 0
+                    && returnPc == CallbackReturn && callerReturnPc == 0x6484
+                    && host.ReadMainRamByte(0xF730) == 0;
+                return dryObjectTailCut;
+            }
+            return returnPc == SkimDmaReturn && callerReturnPc == CallbackReturn
+                && objectRoutine == SkimMain;
         }
 
-        private static void ValidateIndependentObjectDispatch(IGpgxHost host)
+        private bool IsReviewedPostAnimationCut(IGpgxHost host)
+        {
+            var cpu = host as ICpuRegisterReader;
+            if (cpu == null) return false;
+            int stack = (int)(cpu.ReadCpuRegister("M68K A7") & 0xFFFF);
+            uint pc = RamLong(host, stack + 62);
+            uint returnPc = RamLong(host, stack + 66);
+            int waterFlag = host.ReadMainRamByte(0xF730);
+            lastObjectTailDiagnostic = "IRQ PC=" + pc.ToString("X6")
+                + " return=" + returnPc.ToString("X6") + " Water_flag=" + waterFlag;
+
+            // PLCLoad_AnimalsAndExplosion tail-jumps to Load_PLC_Raw and
+            // returns straight to loc_64DC (sonic3k.asm:7896-7907,
+            // 180966-180974). $1736 is its native free-slot search branch
+            // (2063-2070). Dry VInt_0 doesn't drain Nemesis or DMA, poll pads,
+            // or change any inputs of Animate_Tiles, the dry water skip,
+            // palette setup, or the pending PLC submissions. Those operations
+            // don't read the interrupt or RNG counters. Retain the existing
+            // pre-animation presentation cut for this independently proved tail.
+            return pc == 0x1736 && returnPc == 0x64DC && waterFlag == 0;
+        }
+
+        private void ValidateIndependentObjectDispatch(IGpgxHost host)
         {
             var cpu = host as ICpuRegisterReader;
             if (cpu == null) throw new InvalidOperationException("missing native object dispatch observation");
@@ -252,11 +335,55 @@ namespace OpenGGF.BizHawk.Headless
             switch (target) {
                 case 0x2B928: case 0x2D690: case 0x2D95C: case 0x2D8E2:
                 case 0x6166A: case 0x256BE: case 0x32656: case 0x18B3E: case 0x1F202:
+                // Obj_Tails_Tail: parent pose, local animation and queued DPLC
+                // (sonic3k.asm:30057-30111,29652-29708).
+                case 0x160A6:
                     return;
-                default:
-                    throw new InvalidOperationException("unreviewed remaining initialization callback "
-                        + target.ToString("X6") + " at BK2 row " + host.CompletedFrame);
+                // Obj_BubbleShield: local animation and queued DPLC plus
+                // Player_ResetAirTimer. Admit only the pure air-reset path;
+                // the music-restart branch has not been reviewed.
+                // sonic3k.asm:34917-34965,33703-33729.
+                case 0x198BE:
+                    int parent = S3KRam.U16(host, address + 0x42);
+                    if (parent == S3KRam.PlayerBase + S3KRam.ObjectSlotSize
+                        || (parent == S3KRam.PlayerBase && host.ReadMainRamByte(parent + 0x2C) > 12))
+                        return;
+                    break;
             }
+            if (dryObjectTailCut && host.ReadMainRamByte(0xF730) == 0) {
+                switch (target) {
+                    // Collision-response clear, path state, mushroom animation
+                    // and insta-shield's local animation/DPLC.
+                    // sonic3k.asm:8499-8501,39744-39999,82175-82358,34606-34661.
+                    case 0x6C2C: case 0x1CCAE: case 0x3E018: case 0x194CE:
+                        return;
+                    // The pollen selects particles with Random_Number
+                    // (81657-81753,3024-3042), which depends only on RNG_seed.
+                    // Dry non-competition VInt_0 (633-670) neither reads nor
+                    // writes RNG_seed, polls inputs, or spends queued work.
+                    // Any allocated child still needs its own checked dispatch.
+                    case 0x3DA00:
+                        return;
+                    // Obj_FireShield and Obj_LightningShield use the dry
+                    // player's state, local animation and queued art. Lightning's
+                    // spark velocities are literal (sonic3k.asm:34670-34726,
+                    // 34747-34813,34851-34883). Leave the underwater branches closed.
+                    case 0x195A6: case 0x196C2:
+                        int parent = S3KRam.U16(host, address + 0x42);
+                        if ((parent == S3KRam.PlayerBase || parent == S3KRam.PlayerBase + S3KRam.ObjectSlotSize)
+                            && (host.ReadMainRamByte(parent + 0x2A) & 0x40) == 0) return;
+                        break;
+                    // Tails_Init returns without consuming input or a clock
+                    // (26141-26196). The same SST callback can enter Control
+                    // instead, which has not been qualified at this cut.
+                    case 0x1365C:
+                        if (address == S3KRam.PlayerBase + S3KRam.ObjectSlotSize
+                            && host.ReadMainRamByte(address + 5) == 0) return;
+                        break;
+                }
+            }
+            throw new InvalidOperationException("unreviewed remaining initialization callback "
+                + target.ToString("X6") + " at BK2 row " + host.CompletedFrame);
         }
 
         private bool RemainingObjectTailIsEmpty(IGpgxHost host)

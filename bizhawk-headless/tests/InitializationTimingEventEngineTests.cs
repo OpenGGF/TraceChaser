@@ -24,10 +24,57 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("InitializationTiming operation fingerprint matches independent Java vector", FingerprintVector));
             tests.Add(new TestMain.TestCase("InitializationTiming initial-object service requires proven semantic cut", InitialObjectCuts, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming actual remaining callbacks validate relocated service", ReviewedRemainingCallbacks, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming water skim DMA tail checks both native return addresses", ReviewedSkimDmaTail, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming dry post-animation PLC cut checks native PC and return", ReviewedPostAnimationPlcCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming dry Sonic history cut checks the live stack and later Tails routine", ReviewedDrySonicHistoryCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming dry DashDust cut checks the following lightning shield", ReviewedDryDashDustCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming inter-callback dry cut checks all three shield initializers", ReviewedDryInterCallbackShieldCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming capped phases and provisional tails roll back publication", CappedInitializationRollsBack, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming empty SST tail can resume objects without skipping live work", EmptyObjectTail, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming verified native hook service and phase ordering", NativeHooks, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming titleless display closes before the terrain VInt", TitlelessDisplayClear, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming excludes cold bootstrap but rejects represented ordinary interrupts", BootstrapBoundary, game: "s3k"));
+        }
+
+        private static void TitlelessDisplayClear()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (bool titleSelected in new[] { false, true }) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    var output = new StringWriter();
+                    host.FireExecuteCallback(0x6000);
+                    observer.FlushFrame(0, output);
+                    host.FireExecuteCallback(0x608);
+                    host.Ram[0xF62A] = 0x0C;
+                    AssertEx.Throws<InvalidOperationException>(
+                        () => host.FireExecuteCallback(0x584), "ordinary interrupt");
+                    if (titleSelected) host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x62FE);
+                    host.FireExecuteCallback(0x584);
+                    observer.FlushFrame(1, output);
+                    using (var captured = new StringReader(output.ToString())) {
+                        AssertEx.Equal(true, captured.ReadLine().Contains("hold"));
+                        AssertEx.Equal(true, captured.ReadLine().Contains("vint_0"));
+                        string release = captured.ReadLine();
+                        AssertEx.Equal(true, release.Contains("display_clear"));
+                        AssertEx.Equal(true, release.Contains("resume"));
+                        AssertEx.Equal<string>(null, captured.ReadLine());
+                    }
+
+                    host.FireExecuteCallback(0x6326);
+                    host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468);
+                    host.FireExecuteCallback(0x647E);
+                    host.FireExecuteCallback(0x6484);
+                    host.FireExecuteCallback(0x648A);
+                    host.FireExecuteCallback(0x64DC);
+                    observer.FlushFrame(2, output);
+                    observer.VerifyComplete();
+                }
+            }
         }
 
         private static void ReadinessScope()
@@ -278,6 +325,220 @@ namespace OpenGGF.BizHawk.Headless.Tests
         private static void WriteLong(FakeS1Host host, int address, uint value)
         {
             for (int i = 0; i < 4; i++) host.Ram[(address + i) & 0xFFFF] = (byte)(value >> (24 - 8 * i));
+        }
+
+        private static void ReviewedSkimDmaTail()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (int broken in new[] { -1, 0, 1, 2, 3, 4 }) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    WriteLong(host, 0x8000 + 32, 0xFFFFB172);
+                    WriteLong(host, 0x8000 + 28, broken == 0 ? 103U : 104U);
+                    WriteLong(host, 0x8000 + 62, broken == 1 ? 0x152AU : 0x1526U);
+                    WriteLong(host, 0x8000 + 66, broken == 2 ? 0x384ACU : 0x3852EU);
+                    WriteLong(host, 0x8000 + 70, broken == 3 ? 0x1AB08U : 0x1AB04U);
+                    WriteLong(host, 0xB172, broken == 4 ? 0x383BCU : 0x384B2U);
+                    if (broken >= 0) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    WriteLong(host, 0xB1BC, 0x123456);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB1BC);
+                    host.SetCpuRegister("M68K A1", 0x123456);
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    WriteLong(host, 0xB1BC, 0x160A6);
+                    host.SetCpuRegister("M68K A1", 0x160A6);
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB206, 0x198BE);
+                    host.Ram[0xB248] = 0xB0; // Bubble shield's parent = Player_1.
+                    host.SetCpuRegister("M68K A0", 0xFFFFB206);
+                    host.SetCpuRegister("M68K A1", 0x198BE);
+                    host.Ram[0xB02C] = 12;
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    host.Ram[0xB02C] = 30;
+                    host.FireExecuteCallback(0x1AB02);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    AssertEx.Equal(true, output.ToString().Contains("\"phase\":\"initial_presentation\""));
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                    observer.FlushFrame(1, output);
+                    observer.VerifyComplete();
+                }
+            }
+        }
+
+        private static void ReviewedPostAnimationPlcCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (int broken in new[] { -1, 0, 1, 2 }) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    WriteLong(host, 0x8000 + 62, broken == 0 ? 0x1738U : 0x1736U);
+                    WriteLong(host, 0x8000 + 66, broken == 1 ? 0x64CEU : 0x64DCU);
+                    host.Ram[0xF730] = broken == 2 ? (byte)1 : (byte)0;
+                    if (broken >= 0) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "after animation entry");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    host.FireExecuteCallback(0x64DC);
+                    observer.FlushFrame(1, output);
+                    observer.VerifyComplete();
+                    string[] lines = output.ToString().TrimEnd().Split('\n');
+                    AssertEx.Equal(true, lines[lines.Length - 3].Contains("\"operation\":\"hold\""));
+                    AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"phase\":\"initial_presentation\""));
+                    AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"operation\":\"vint_0\""));
+                    AssertEx.Equal(true, lines[lines.Length - 1].Contains("\"operation\":\"resume\""));
+                }
+            }
+        }
+
+        private static void ReviewedDrySonicHistoryCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (int broken in new[] { -1, 0, 1, 2, 3, 4, 5 }) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    WriteLong(host, 0x8000 + 28, broken == 0 ? 108U : 109U);
+                    WriteLong(host, 0x8000 + 32, 0xFFFFB000);
+                    WriteLong(host, 0x8000 + 62, 0x10DF4);
+                    WriteLong(host, 0x8000 + 66, broken == 1 ? 0x10BB0U : 0x10BACU);
+                    WriteLong(host, 0x8000 + 70, broken == 2 ? 0x1AB08U : 0x1AB04U);
+                    WriteLong(host, 0xB000, broken == 3 ? 0x1365CU : 0x10A94U);
+                    host.Ram[0xB005] = broken == 4 ? (byte)0 : (byte)2;
+                    host.Ram[0xF730] = broken == 5 ? (byte)1 : (byte)0;
+                    if (broken >= 0) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    WriteLong(host, 0xB04A, 0x1365C);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB04A);
+                    host.SetCpuRegister("M68K A1", 0x1365C);
+                    host.Ram[0xB04F] = 2;
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    host.Ram[0xB04F] = 0;
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB128, 0x3DA00);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB128);
+                    host.SetCpuRegister("M68K A1", 0x3DA00);
+                    host.FireExecuteCallback(0x1AB02);
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    observer.VerifyComplete();
+                    AssertEx.Equal(true, output.ToString().Contains("\"phase\":\"initial_presentation\""));
+                }
+            }
+        }
+
+        private static void ReviewedDryDashDustCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            var host = new FakeS1Host(null);
+            using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                WriteLong(host, 0x8000 + 28, 10);
+                WriteLong(host, 0x8000 + 32, 0xFFFFCC9E);
+                WriteLong(host, 0x8000 + 62, 0x18B54);
+                WriteLong(host, 0x8000 + 66, 0x1AB04);
+                WriteLong(host, 0xCC9E, 0x18B3E);
+                WriteLong(host, 0x8000 + 70, 0x648A);
+                AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                WriteLong(host, 0x8000 + 70, 0x6484);
+                host.FireExecuteCallback(0x608);
+                WriteLong(host, 0xCCE8, 0x196C2);
+                host.Ram[0xCCE8 + 0x42] = 0xB0;
+                host.SetCpuRegister("M68K A0", 0xFFFFCCE8);
+                host.SetCpuRegister("M68K A1", 0x196C2);
+                host.Ram[0xB02A] = 0x40;
+                AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                host.Ram[0xB02A] = 0;
+                host.FireExecuteCallback(0x1AB02);
+                host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                var output = new StringWriter();
+                observer.FlushFrame(0, output);
+                observer.VerifyComplete();
+                AssertEx.Equal(true, output.ToString().Contains("\"phase\":\"initial_presentation\""));
+            }
+        }
+
+        private static void ReviewedDryInterCallbackShieldCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (uint shield in new uint[] { 0x194CE, 0x195A6, 0x196C2 }) {
+                foreach (bool dryAtInterrupt in new[] { false, true }) {
+                    var host = new FakeS1Host(null);
+                    using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                        host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62FE);
+                        host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                        host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                        host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                        WriteLong(host, 0x8000 + 28, 73);
+                        WriteLong(host, 0x8000 + 32, 0xFFFFBA68);
+                        WriteLong(host, 0x8000 + 62, 0x1AAFC);
+                        if (!dryAtInterrupt) host.Ram[0xF730] = 1;
+                        host.FireExecuteCallback(0x608);
+
+                        WriteLong(host, 0xCCE8, shield);
+                        host.Ram[0xCCE8 + 0x42] = 0xB0;
+                        host.SetCpuRegister("M68K A0", 0xFFFFCCE8);
+                        host.SetCpuRegister("M68K A1", shield);
+                        host.Ram[0xF730] = 0;
+                        if (!dryAtInterrupt) {
+                            AssertEx.Throws<InvalidOperationException>(
+                                () => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                            continue;
+                        }
+                        host.Ram[0xF730] = 1;
+                        AssertEx.Throws<InvalidOperationException>(
+                            () => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                        host.Ram[0xF730] = 0;
+                        if (shield != 0x194CE) {
+                            host.Ram[0xB02A] = 0x40;
+                            AssertEx.Throws<InvalidOperationException>(
+                                () => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                            host.Ram[0xB02A] = 0;
+                        }
+                        host.FireExecuteCallback(0x1AB02);
+                        host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                        var output = new StringWriter();
+                        observer.FlushFrame(0, output);
+                        observer.VerifyComplete();
+                        AssertEx.Equal(true, output.ToString().Contains("\"phase\":\"initial_presentation\""));
+                    }
+                }
+            }
         }
 
         private static void ReviewedRemainingCallbacks()
