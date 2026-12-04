@@ -12,6 +12,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
         public static void Register(ICollection<TestMain.TestCase> tests)
         {
             tests.Add(new TestMain.TestCase("InitializationTiming native same-row service and phase ordering", SameRowOrder));
+            tests.Add(new TestMain.TestCase("InitializationTiming S2 object cut preserves RNG read order", S2ObjectCutPreservesReads));
+            tests.Add(new TestMain.TestCase("InitializationTiming S2 object cut fingerprints the selected callback", S2ObjectCutFingerprint));
             tests.Add(new TestMain.TestCase("InitializationTiming readiness excludes bootstrap and structural owners", ReadinessScope));
             tests.Add(new TestMain.TestCase("InitializationTiming readiness retains the final load row only until reconciliation", ReadinessFinalRow, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming no-service row is explicit hold", NoService));
@@ -90,6 +92,55 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "unknown", "kos_module_queue", 0, Fp), "boundary");
             AssertEx.Throws<ArgumentException>(() => writer.ObserveCompletion(13, 1, false,
                 "post_objects", "unknown", 0, Fp), "kind");
+        }
+
+        private static void S2ObjectCutPreservesReads()
+        {
+            var observer = new InitializationTimingEventEngine();
+            observer.BeginLoad();
+            observer.BeginPhase("initial_objects", Fp);
+
+            // KiS2 ARZ2 restart: Vint_Lag ran before ten RandomNumber
+            // calls. A proposed cut after those calls cannot own the service.
+            Action tooLate = observer.BeginInitialObjectInterruptCut();
+            for (int read = 0; read < 10; read++) observer.ObserveInitialObjectDependencyRead();
+            AssertEx.Throws<InvalidOperationException>(tooLate, "clock/RNG");
+
+            Action correct = observer.BeginInitialObjectInterruptCut();
+            correct();
+            AssertEx.Throws<InvalidOperationException>(correct, "already recorded");
+            Action skippedRow = observer.BeginInitialObjectInterruptCut();
+            var output = new StringWriter();
+            observer.FlushFrame(13, output);
+            AssertEx.Throws<InvalidOperationException>(skippedRow, "recording boundary");
+            observer.ResumePhase();
+            observer.FlushFrame(14, output);
+            observer.VerifyComplete();
+            AssertEx.Equal(1, output.ToString().Split(new[] { "\"operation\":\"vint_0\"" },
+                StringSplitOptions.None).Length - 1);
+        }
+
+        private static void S2ObjectCutFingerprint()
+        {
+            var rom = new byte[64];
+            byte[] dispatch = { 0x22, 0x7B, 0, 8, 0x4E, 0x91 };
+            Array.Copy(dispatch, 0, rom, 12, dispatch.Length);
+            rom[29] = 36;
+            AssertEx.Equal(InitializationTimingFingerprint.Compute(rom, "initial_objects", new[] {
+                new InitializationTimingFingerprint.RegionSelection(16, 2),
+                new InitializationTimingFingerprint.RegionSelection(26, 4)
+            }, new[] { 0 }), InitializationTimingFingerprint.ComputeS2ObjectCut(
+                rom, 16, 1, InitializationTimingFingerprint.S2ObjectCut.Dispatch));
+            AssertEx.Equal(InitializationTimingFingerprint.Compute(rom, "initial_objects", new[] {
+                new InitializationTimingFingerprint.RegionSelection(16, 2),
+                new InitializationTimingFingerprint.RegionSelection(26, 4)
+            }, new[] { 1 }), InitializationTimingFingerprint.ComputeS2ObjectCut(
+                rom, 16, 1, InitializationTimingFingerprint.S2ObjectCut.PlayableArtPublication));
+            AssertEx.Throws<InvalidDataException>(() => InitializationTimingFingerprint.ComputeS2ObjectCut(
+                rom, 16, 2, InitializationTimingFingerprint.S2ObjectCut.Dispatch), "does not address ROM code");
+            rom[17] = 0x75;
+            AssertEx.Throws<InvalidDataException>(() => InitializationTimingFingerprint.ComputeS2ObjectCut(
+                rom, 16, 1, InitializationTimingFingerprint.S2ObjectCut.Dispatch), "unverified");
         }
 
         private static void ReadinessFinalRow()

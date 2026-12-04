@@ -20,6 +20,38 @@ namespace OpenGGF.BizHawk.Headless
             }
         }
 
+        internal enum S2ObjectCut
+        {
+            Dispatch,
+            PlayableArtPublication
+        }
+
+        /// <summary>The ROM callback selected by RunObject, with a semantic service boundary.</summary>
+        internal static string ComputeS2ObjectCut(byte[] rom, int dispatch, int objectId, S2ObjectCut cut)
+        {
+            if (rom == null) throw new ArgumentNullException("rom");
+            if (objectId <= 0 || objectId > 0xFF) throw new ArgumentOutOfRangeException("objectId");
+            if (cut != S2ObjectCut.Dispatch && cut != S2ObjectCut.PlayableArtPublication)
+                throw new ArgumentOutOfRangeException("cut");
+            if (dispatch < 4 || (long)dispatch + 2 > rom.Length
+                || rom[dispatch - 4] != 0x22 || rom[dispatch - 3] != 0x7B
+                || rom[dispatch - 2] != 0 || rom[dispatch] != 0x4E || rom[dispatch + 1] != 0x91)
+                throw new InvalidDataException("unverified S2 RunObject indirect dispatch");
+            // movea.l Obj_Index-4(pc,d0.w),a1 / jsr (a1).
+            int extension = dispatch - 2;
+            int entry = checked(extension + unchecked((sbyte)rom[dispatch - 1]) + 4 * objectId);
+            if (entry < 0 || (long)entry + 4 > rom.Length)
+                throw new InvalidDataException("S2 RunObject index entry outside ROM");
+            uint pointer = ((uint)rom[entry] << 24) | ((uint)rom[entry + 1] << 16)
+                | ((uint)rom[entry + 2] << 8) | rom[entry + 3];
+            if (pointer == 0 || (pointer & 1) != 0 || pointer >= rom.Length)
+                throw new InvalidDataException("S2 RunObject index entry does not address ROM code");
+            return Compute(rom, "initial_objects", new[] {
+                new RegionSelection(dispatch, 2),
+                new RegionSelection(entry, 4)
+            }, new[] { (int)cut });
+        }
+
         public static string Compute(byte[] rom, string phase,
             IList<RegionSelection> regions, IList<int> recipeChoices)
         {
