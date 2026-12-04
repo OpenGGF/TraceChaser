@@ -271,6 +271,9 @@ namespace OpenGGF.BizHawk.Headless
             // Movie row i's main-loop admission (BizHawk lag flag of the frame
             // its input produced): the gap census's only input.
             var physicalLag = new List<bool>();
+            // Movie row i's V-int service: whether V_int_run_count advanced
+            // across the frame. Used only for the gap census companion.
+            var physicalVintUnserviced = new List<bool>();
 
             using (var initialization = initializationTiming == null ? null
                 : new S3kInitializationTimingObserver(host, rom,
@@ -372,9 +375,12 @@ namespace OpenGGF.BizHawk.Headless
                     next = frames.MoveNext() ? frames.Current : null;
                     appliedRows.Add(lastApplied);
                     S1TraceCaptureRunner.ApplyFrame(lastApplied, host);
+                    uint vintBefore = S3KRam.U32(host, S3KRam.VIntRunCount);
                     host.Advance();
                     advanced++;
                     physicalLag.Add(host.IsLagged);
+                    physicalVintUnserviced.Add(
+                        S3KRam.U32(host, S3KRam.VIntRunCount) == vintBefore);
                     if (host.CompletedFrame != advanced)
                     {
                         throw new InvalidOperationException(
@@ -398,6 +404,9 @@ namespace OpenGGF.BizHawk.Headless
             {
                 GapAdmissionCensus.Attach(
                     state.ManifestSegments, segmenter.Transitions, physicalLag);
+                GapAdmissionCensus.AttachUnservicedVint(
+                    segmenter.Transitions, state.ManifestSegments,
+                    physicalLag, physicalVintUnserviced);
                 manifestJson = S3KRunManifestWriter.Format(
                     runId,
                     sourceBk2,
