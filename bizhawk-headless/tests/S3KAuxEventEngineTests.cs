@@ -177,6 +177,66 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase(
                 "S3K aux: frame-0 emission order asserts the current CNZ contract",
                 Frame0EmissionOrder));
+            tests.Add(new TestMain.TestCase(
+                "S3K aux: ring_consumed names each taken layout ring once",
+                RingConsumedNamesEachTakenRing));
+        }
+
+        /// <summary>Test_Ring_Collisions writes $0604 on touch and -1 on a
+        /// Lightning attract (sonic3k.asm:18546,18588). Entry i pairs with
+        /// the layout ring Load_Rings derives from the two start pointers
+        /// (18238-18254).</summary>
+        private static void RingConsumedNamesEachTakenRing()
+        {
+            var rom = new byte[0x10000];
+            void Ring(int index, int x, int y)
+            {
+                int at = 0x8000 + index * 4;
+                rom[at] = (byte)(x >> 8); rom[at + 1] = (byte)x;
+                rom[at + 2] = (byte)(y >> 8); rom[at + 3] = (byte)y;
+            }
+            Ring(5, 0x1234, 0x0567);
+            Ring(7, 0x0100, 0x0200);
+            var host = NewHost();
+            host.Ram[0xF600] = 0x0C;
+            host.Ram[0xF710] = 2;
+            // The window starts at ring 3 in both the layout and the table.
+            host.SetU32(0xEE42, 0x8000 + 3 * 4);
+            host.SetU16(0xEE4A, 0xE700 + 3 * 2);
+            var engine = new S3KAuxEventEngine(S3KTraceProfile.CompleteRun, rom);
+            AssertEx.Equal(0, Of(engine.ProcessFrame(0, host), "ring_consumed").Count);
+
+            host.SetU16(0xE700 + 5 * 2, 0x0604);
+            host.SetU16(0xE700 + 7 * 2, 0xFFFF);
+            var taken = Of(engine.ProcessFrame(1, host), "ring_consumed");
+            AssertEx.Equal(2, taken.Count);
+            AssertEx.Equal("{\"frame\":1,\"vfc\":0,\"event\":\"ring_consumed\",\"index\":5,"
+                + "\"x\":\"0x1234\",\"y\":\"0x0567\",\"kind\":\"touch\"}", taken[0]);
+            AssertEx.Equal("{\"frame\":1,\"vfc\":0,\"event\":\"ring_consumed\",\"index\":7,"
+                + "\"x\":\"0x0100\",\"y\":\"0x0200\",\"kind\":\"attract\"}", taken[1]);
+
+            // The sparkle's later writes to a taken ring are not new consumptions.
+            host.SetU16(0xE700 + 5 * 2, 0x0603);
+            AssertEx.Equal(0, Of(engine.ProcessFrame(2, host), "ring_consumed").Count);
+
+            // A clearing load (sub_EB1A, 18600-18609) lets the ring be taken again.
+            host.SetU16(0xE700 + 5 * 2, 0);
+            AssertEx.Equal(0, Of(engine.ProcessFrame(3, host), "ring_consumed").Count);
+            host.SetU16(0xE700 + 5 * 2, 0x0604);
+            AssertEx.Equal(1, Of(engine.ProcessFrame(4, host), "ring_consumed").Count);
+
+            // The glowing-spheres stage uses Ring_status_table_2 and resets the baseline.
+            host.Ram[0xFE10] = 0x14;
+            host.SetU16(0xE700 + 9 * 2, 0x0604);
+            AssertEx.Equal(0, Of(engine.ProcessFrame(5, host), "ring_consumed").Count);
+            host.Ram[0xFE10] = 0;
+            AssertEx.Equal(0, Of(engine.ProcessFrame(6, host), "ring_consumed").Count);
+
+            // Without the cartridge image the family is not emitted.
+            var noRom = new S3KAuxEventEngine(S3KTraceProfile.CompleteRun);
+            noRom.ProcessFrame(0, host);
+            host.SetU16(0xE700 + 11 * 2, 0x0604);
+            AssertEx.Equal(0, Of(noRom.ProcessFrame(1, host), "ring_consumed").Count);
         }
 
         private static void CpuStateSnapshotMatchesCurrentContract()

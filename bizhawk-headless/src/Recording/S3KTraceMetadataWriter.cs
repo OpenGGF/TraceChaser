@@ -145,7 +145,8 @@ namespace OpenGGF.BizHawk.Headless
 
         /// <summary>
         /// The fixed-order aux_schema_extras entries, each json_quote-d
-        /// and joined with ", ": the 11-entry base list, then the AIZ
+        /// and joined with ", ": the 12-entry base list (ending with the
+        /// native ring_consumed_per_frame), then the AIZ
         /// tail (aiz_end_to_end) or the shared non-AIZ tail (every other
         /// profile — the advertisement is profile-based, not zone-based,
         /// so MGZ advertises the CNZ families too). The hook event names
@@ -167,7 +168,9 @@ namespace OpenGGF.BizHawk.Headless
                 "sidekick_interact_object_per_frame",
                 "control_lock_state_per_frame",
                 "sonic_record_pos_per_frame",
-                "air_countdown_state_per_frame"
+                "air_countdown_state_per_frame",
+                // Native addition: Ring_status_table consumption writes.
+                "ring_consumed_per_frame"
             };
             string[] tail = aiz
                 ? new[]

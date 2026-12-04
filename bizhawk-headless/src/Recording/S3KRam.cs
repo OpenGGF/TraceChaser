@@ -104,6 +104,10 @@ namespace OpenGGF.BizHawk.Headless
         public const int DynamicResizeRoutine = 0xEE33;  // u8
         public const int ObjectLoadRoutine = 0xF76C;     // u8
         public const int RingsManagerRoutine = 0xF710;   // u8
+        public const int RingStatusTable = 0xE700;       // ds.b $400, one word per layout ring (sonic3k.constants.asm:343)
+        public const int RingStatusTableSize = 0x400;
+        public const int RingStartAddrRom = 0xEE42;      // u32be Ring_start_addr_ROM (sonic3k.asm:18253)
+        public const int RingStartAddrRam = 0xEE4A;      // u16be Ring_start_addr_RAM (sonic3k.asm:18254)
         // Kosinski queue owners. These are adjacent in the phased
         // $FFFF0000 RAM namespace declared by sonic3k.constants.asm.
         // See Kos_decomp_queue_count at lines 866 and

@@ -423,7 +423,7 @@ namespace OpenGGF.BizHawk.Headless
                         startAct = S3KRam.U8(host, S3KRam.Act);
                         startRngSeed = S3KRam.U32(host, S3KRam.RngSeed);
                         physicsSink.AppendLine(S3KTraceCsvWriter.Header);
-                        auxEngine = new S3KAuxEventEngine(profile);
+                        auxEngine = new S3KAuxEventEngine(profile, rom);
                         if (!aiz)
                         {
                             hardwareTimingEngine.ObserveFrameEnd(
