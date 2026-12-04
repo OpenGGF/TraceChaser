@@ -65,6 +65,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "HardwareTiming post-clear level queues preserve FIFO ordinals",
                 PostClearLevelQueuesPreserveFifoOrdinals));
             tests.Add(new TestMain.TestCase(
+                "HardwareTiming level release preserves pending initial sprite archives",
+                LevelReleasePreservesPendingInitialSpriteArchives));
+            tests.Add(new TestMain.TestCase(
                 "HardwareTiming empty-to-active transition manufactures no completion",
                 EmptyToActiveTransitionManufacturesNoCompletion));
             tests.Add(new TestMain.TestCase(
@@ -720,6 +723,36 @@ namespace OpenGGF.BizHawk.Headless.Tests
             engine.ObserveFrameEnd(63, host, writer);
             StageEmpty(host);
             engine.ObserveFrameEnd(64, host, writer);
+
+            string[] lines = writer.ToString().Split(
+                new[] {'\n'}, StringSplitOptions.RemoveEmptyEntries);
+            AssertEx.Equal(2, lines.Length);
+            AssertEx.Equal(true, lines[0].Contains("\"ordinal\":0"));
+            AssertEx.Equal(true, lines[1].Contains("\"ordinal\":1"));
+        }
+
+        private static void LevelReleasePreservesPendingInitialSpriteArchives()
+        {
+            const int first = 0x100;
+            const int second = 0x200;
+            var host = NewHost();
+            var writer = new StringWriter();
+            var engine = new HardwareTimingEventEngine(RomWithSingleModules(first, second));
+
+            host.Ram[S3KRam.GameMode] = 0x8C;
+            StageActive(host, first, 0x4000, 0x81);
+            StageQueued(host, 1, second, 0x6000);
+            engine.ObserveFrameEnd(70, host, writer);
+            host.Ram[S3KRam.GameMode] = S3KRam.GameModeLevel;
+            engine.ObserveFrameEnd(71, host, writer);
+            AssertEx.Equal(string.Empty, writer.ToString());
+
+            StageActive(host, second, 0x6000, 0x01);
+            engine.ObserveFrameEnd(72, host, writer);
+            StageActive(host, second, 0x6000, 0x81);
+            engine.ObserveFrameEnd(73, host, writer);
+            StageEmpty(host);
+            engine.ObserveFrameEnd(74, host, writer);
 
             string[] lines = writer.ToString().Split(
                 new[] {'\n'}, StringSplitOptions.RemoveEmptyEntries);
