@@ -536,6 +536,14 @@ namespace OpenGGF.BizHawk.Headless
                     case 0x8A44A:
                         if (host.ReadMainRamByte(address + 5) == 0) return;
                         break;
+                    // Obj_LRZSolidMovingPlatforms ($2582E) sets attributes and its
+                    // mover from the subtype, then falls into loc_2588C: the mover
+                    // reads only Oscillating_table and its own fields, followed by
+                    // SolidObjectFull and Sprite_OnScreen_Test2 (sonic3k.asm:
+                    // 51052-51090, 51091-51223). Oscillating_table is the main
+                    // loop's; no clock or RNG read. Only this init callback.
+                    case 0x2582E:
+                        return;
                     // Tails_Init returns without consuming input or a clock
                     // (26141-26196). The same SST callback can enter Control
                     // instead, which has not been qualified at this cut.

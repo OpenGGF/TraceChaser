@@ -744,6 +744,15 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
                     host.Ram[0xB255] = 0;
                     host.FireExecuteCallback(0x1AB02);
+                    // LRZ solid moving platform init (BK2 row 404494).
+                    WriteLong(host, 0xB29A, 0x2582E);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB29A);
+                    host.SetCpuRegister("M68K A1", 0x2582E);
+                    host.FireExecuteCallback(0x1AB02);
+                    // Its later routine is not qualified.
+                    WriteLong(host, 0xB29A, 0x2588C);
+                    host.SetCpuRegister("M68K A1", 0x2588C);
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
                     host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
                     var output = new StringWriter();
                     observer.FlushFrame(0, output);
