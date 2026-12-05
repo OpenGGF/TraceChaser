@@ -431,7 +431,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
             // -1: GetDemoPtr; -2: the Water_palette_line_2 clear (BK2 row
             // 260351, IRQ PC $64A6, dry). Negative controls: 0 another return,
             // 1 Competition mode, 2 a wet palette-clear cut.
-            foreach (int broken in new[] { -1, -2, -3, 0, 1, 2, 3 }) {
+            // -4: Add_To_DMA_Queue under DoAniPLC (BK2 row 330490, IRQ PC $155C,
+            // return $28734, then $6490, dry); 4 another outer return, 5 wet.
+            foreach (int broken in new[] { -1, -2, -3, -4, 0, 1, 2, 3, 4, 5 }) {
                 var host = new FakeS1Host(null);
                 using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
                     host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
@@ -444,10 +446,12 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     // -3: AnimateTiles_DoAniPLC (BK2 row 302819, IRQ PC $28718,
                     // return $6490, dry); 3: the same cut wet.
                     bool aniPlc = broken == -3 || broken == 3;
-                    WriteLong(host, 0x8000 + 62, aniPlc ? 0x28718U : broken == -2 || broken == 2 ? 0x64A6U : 0x75D8U);
-                    WriteLong(host, 0x8000 + 66, broken == 0 ? 0x64DCU : aniPlc ? 0x6490U : broken == -2 || broken == 2 ? 0x4C4U : 0x64BAU);
+                    bool dmaQueue = broken == -4 || broken == 4 || broken == 5;
+                    WriteLong(host, 0x8000 + 62, dmaQueue ? 0x155CU : aniPlc ? 0x28718U : broken == -2 || broken == 2 ? 0x64A6U : 0x75D8U);
+                    WriteLong(host, 0x8000 + 66, dmaQueue ? 0x28734U : broken == 0 ? 0x64DCU : aniPlc ? 0x6490U : broken == -2 || broken == 2 ? 0x4C4U : 0x64BAU);
                     if (broken == 1) host.Ram[0xFFE9] = 1;
-                    if (broken == 2 || broken == 3) host.Ram[0xF730] = 1;
+                    if (dmaQueue) WriteLong(host, 0x8000 + 70, broken == 4 ? 0x64BAU : 0x6490U);
+                    if (broken == 2 || broken == 3 || broken == 5) host.Ram[0xF730] = 1;
                     if (broken >= 0) {
                         AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "after animation entry");
                         continue;

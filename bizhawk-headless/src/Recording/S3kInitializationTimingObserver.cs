@@ -449,6 +449,15 @@ namespace OpenGGF.BizHawk.Headless
             // Demo_timer, runs LoadWaterPalette, which returns at once when
             // dry (9853-9919), then reaches the dry palette-clear cut above.
             // Only the dry cut outside Competition mode is admitted.
+            bool dryNonCompetition = waterFlag == 0 && S3KRam.U16(host, 0xFFE8) == 0;
+            // The same script's Add_To_DMA_Queue call ($2872E, 55579) runs
+            // Add_To_DMA_Queue ($1526-$1588, 1695-1763) with no saved registers
+            // between, so DoAniPLC's own return to $6490 follows $28734. It
+            // writes only the DMA queue words and DMA_queue_slot, which a dry
+            // VInt_0 never reads; the suffix is the dry DoAniPLC cut above.
+            if (pc >= 0x1526 && pc < 0x1588 && returnPc == 0x28734
+                && RamLong(host, stack + 70) == 0x6490 && dryNonCompetition) return true;
+
             return pc >= 0x286E4 && pc < 0x28750 && returnPc == 0x6490 && waterFlag == 0
                 && S3KRam.U16(host, 0xFFE8) == 0;
         }
