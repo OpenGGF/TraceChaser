@@ -26,7 +26,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("InitializationTiming actual remaining callbacks validate relocated service", ReviewedRemainingCallbacks, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming water skim DMA tail checks both native return addresses", ReviewedSkimDmaTail, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming post-animation PLC cut checks native PC and return", ReviewedPostAnimationPlcCut, game: "s3k"));
-            tests.Add(new TestMain.TestCase("InitializationTiming post-animation GetDemoPtr and palette-clear cuts check return, water and Competition mode", ReviewedPostAnimationDemoPtrCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming post-animation AniPLC, palette-clear and GetDemoPtr cuts check return, water and Competition mode", ReviewedPostAnimationDemoPtrCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry Sonic history cut checks the live stack and later Tails routine", ReviewedDrySonicHistoryCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry DashDust cut checks the following lightning shield", ReviewedDryDashDustCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming inter-callback dry cut checks all three shield initializers", ReviewedDryInterCallbackShieldCut, game: "s3k"));
@@ -420,8 +420,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
         /// <summary>Cuts inside GetDemoPtr (sonic3k.asm:9489-9499) or the dry
         /// Water_palette_line_2 clear before it (7890-7893) after animation
         /// entry. Native shapes from the Knuckles run: BK2 row 243670 (IRQ PC
-        /// $75D8, return $64BA) and 260351 (PC $64A6), both dry. Competition
-        /// mode, another return or a wet clear must reject.</summary>
+        /// $75D8, return $64BA), 260351 (PC $64A6) and 302819 (PC $28718 in
+        /// AnimateTiles_DoAniPLC, return $6490), all dry. Competition mode,
+        /// another return or a wet clear or AniPLC cut must reject.</summary>
         private static void ReviewedPostAnimationDemoPtrCut()
         {
             string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
@@ -430,7 +431,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             // -1: GetDemoPtr; -2: the Water_palette_line_2 clear (BK2 row
             // 260351, IRQ PC $64A6, dry). Negative controls: 0 another return,
             // 1 Competition mode, 2 a wet palette-clear cut.
-            foreach (int broken in new[] { -1, -2, 0, 1, 2 }) {
+            foreach (int broken in new[] { -1, -2, -3, 0, 1, 2, 3 }) {
                 var host = new FakeS1Host(null);
                 using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
                     host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
@@ -440,10 +441,13 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     var output = new StringWriter();
                     observer.FlushFrame(0, output);
                     host.SetCpuRegister("M68K A7", 0xFFFF8000);
-                    WriteLong(host, 0x8000 + 62, broken == -2 || broken == 2 ? 0x64A6U : 0x75D8U);
-                    WriteLong(host, 0x8000 + 66, broken == 0 ? 0x64DCU : broken == -2 || broken == 2 ? 0x4C4U : 0x64BAU);
+                    // -3: AnimateTiles_DoAniPLC (BK2 row 302819, IRQ PC $28718,
+                    // return $6490, dry); 3: the same cut wet.
+                    bool aniPlc = broken == -3 || broken == 3;
+                    WriteLong(host, 0x8000 + 62, aniPlc ? 0x28718U : broken == -2 || broken == 2 ? 0x64A6U : 0x75D8U);
+                    WriteLong(host, 0x8000 + 66, broken == 0 ? 0x64DCU : aniPlc ? 0x6490U : broken == -2 || broken == 2 ? 0x4C4U : 0x64BAU);
                     if (broken == 1) host.Ram[0xFFE9] = 1;
-                    if (broken == 2) host.Ram[0xF730] = 1;
+                    if (broken == 2 || broken == 3) host.Ram[0xF730] = 1;
                     if (broken >= 0) {
                         AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "after animation entry");
                         continue;

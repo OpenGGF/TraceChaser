@@ -10,7 +10,8 @@
   teleporter, its beam and the ICZ crushing column's init as later callbacks
   after a dry cut. Widen the post-animation cut to all of the tail-called
   `Load_PLC_Raw`, wet or dry, and, outside Competition mode, to the
-  `GetDemoPtr` call before it and the dry `Water_palette_line_2` clear.
+  `GetDemoPtr` call before it, the dry `Water_palette_line_2` clear and a dry
+  cut in the tail-jumped `AnimateTiles_DoAniPLC`.
 
 - Record S3K `ring_consumed` aux events: each Level-mode row names the
   `Ring_status_table` index, layout x/y and touch (`$604`) or attract (`-1`)

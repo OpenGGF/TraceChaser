@@ -425,7 +425,17 @@ namespace OpenGGF.BizHawk.Headless
             // neither Water_palette nor the controller locks; a wet one can
             // upload Water_palette, so only the dry cut is admitted. The suffix
             // is the GetDemoPtr cut above, outside Competition mode.
-            return pc >= 0x649A && pc < 0x64BA && waterFlag == 0
+            if (pc >= 0x649A && pc < 0x64BA && waterFlag == 0
+                && S3KRam.U16(host, 0xFFE8) == 0) return true;
+
+            // AnimateTiles_DoAniPLC ($286E4-$28750, 55536-55594) reached by a
+            // tail jump from Animate_Tiles, returning to $6490 (7888). It ticks
+            // the Anim_Counters scripts and queues art with Add_To_DMA_Queue;
+            // a dry VInt_0 drains no DMA and reads no counters. The suffix sets
+            // Demo_timer, runs LoadWaterPalette, which returns at once when
+            // dry (9853-9919), then reaches the dry palette-clear cut above.
+            // Only the dry cut outside Competition mode is admitted.
+            return pc >= 0x286E4 && pc < 0x28750 && returnPc == 0x6490 && waterFlag == 0
                 && S3KRam.U16(host, 0xFFE8) == 0;
         }
 
