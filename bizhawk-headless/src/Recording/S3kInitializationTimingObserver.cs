@@ -456,6 +456,17 @@ namespace OpenGGF.BizHawk.Headless
                     // queue a spring SFX (sonic3k.asm:127693-127760).
                     case 0x60F2E: case 0x60F3E:
                         return;
+                    // Obj_ICZTeleporter's init allocates its beam after itself,
+                    // sets Knuckles' control state and Target_palette words, then
+                    // falls into its swing, camera-gated palette restore, solid
+                    // check and draw (sonic3k.asm:110529-110600, Gradual_SwingOffset
+                    // 92530ff). Obj_TeleporterBeamExpand reads Level_frame_counter,
+                    // Camera_Y_pos and Current_zone, sizes its sub-sprites and draws
+                    // (91382-91448). Neither reads V_int_run_count or the RNG, and
+                    // dry VInt_0 (633-670) uploads no palette and changes none of
+                    // their inputs. Level_frame_counter is the main loop's.
+                    case 0x53AD4: case 0x459B4:
+                        return;
                     // Tails_Init returns without consuming input or a clock
                     // (26141-26196). The same SST callback can enter Control
                     // instead, which has not been qualified at this cut.

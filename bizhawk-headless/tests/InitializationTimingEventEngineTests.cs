@@ -648,6 +648,20 @@ namespace OpenGGF.BizHawk.Headless.Tests
                         continue;
                     }
                     host.FireExecuteCallback(0x608);
+                    // Knuckles' ICZ load: the teleporter and its beam dispatch
+                    // later in the same pass. Reviewed only after a dry cut.
+                    WriteLong(host, 0xB1BC, 0x53AD4);
+                    WriteLong(host, 0xB206, 0x459B4);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB1BC);
+                    host.SetCpuRegister("M68K A1", 0x53AD4);
+                    if (testCase == KnucklesInitCase.AdmittedWet) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x1AB02);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB206);
+                    host.SetCpuRegister("M68K A1", 0x459B4);
+                    host.FireExecuteCallback(0x1AB02);
                     host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
                     var output = new StringWriter();
                     observer.FlushFrame(0, output);
