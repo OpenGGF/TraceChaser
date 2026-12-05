@@ -249,12 +249,20 @@ namespace OpenGGF.BizHawk.Headless.Tests
             host.SetCpuRegister("M68K D1", 0x50000);
             host.SetCpuRegister("M68K D2", 0xF000);
             host.SetCpuRegister("M68K D3", 0x10);
-            host.SetU32(0xDCFC, 0xFFF000);
+            // QueueDMATransfer writes its first command word ($94xx) at the
+            // empty queue's head, VDP_Command_Buffer ($DC00), then advances
+            // VDP_Command_Buffer_Slot ($DCFC) by one 14-byte entry.
+            host.SetU32(0xDCFC, 0xFFDC00);
             host.FireExecuteCallback(0x144E);
-            host.SetU32(0xDCFC, 0xFFF00E);
+            host.Ram[0xDC00] = 0x94;
+            host.SetU32(0xDCFC, 0xFFDC0E);
             host.FireExecuteCallback(0x14AA);
             host.FireExecuteCallback(0x1B89A);
             host.FireExecuteCallback(0x14AC);
+            // ProcessDMAQueue drains the queue: it clears the head word and
+            // resets the slot to the buffer start.
+            host.Ram[0xDC00] = 0;
+            host.SetU32(0xDCFC, 0xFFDC00);
         }
 
         private static void PublishesMandatoryAuditManifest()
