@@ -22,13 +22,13 @@ evidence, not as a compatibility surface.
 
 One line for each layout ring taken on the row, in `Ring_status_table`
 order, after `scan_objects`. `Test_Ring_Collisions` takes a ring by writing
-its status word once: `$0604` on touch (`loc_EAC6`, sonic3k.asm:18546), or
+its status word once: `$0604` on touch (`loc_EAC6`, sonic3k.asm:18549), or
 `-1` on a Lightning Shield attract (`Test_Ring_Collisions_AttractRing`,
 18588). A word that was zero on the previous row and is non-zero now counts
 as one consumption, and `-1` marks `attract`. Later sparkle writes are not
-new consumptions. A clearing load (`sub_EB1A`, 18600-18609) lets a ring be
+new consumptions. A clearing load (`sub_EB1A`, 18599-18608) lets a ring be
 taken again. `index` is the status-table word index. `x` and `y` are the
-layout entry `Load_Rings` pairs with it (18238-18254):
+layout entry `Load_Rings` pairs with it (18268-18290):
 `Ring_start_addr_ROM - 2 * (Ring_start_addr_RAM - $E700) + 4 * index`.
 
 The family is emitted only in Level game modes with the rings manager

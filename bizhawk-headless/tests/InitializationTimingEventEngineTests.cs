@@ -496,7 +496,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
         /// <summary>A dry zero-routine cut inside Obj_GumballTriangleBumper's
         /// init precedes Obj_GumballMachine's V_int_run_count -> RNG_seed copy
-        /// (sonic3k.asm:127404-127412,127639-127676). The service stays in the
+        /// (sonic3k.asm:127458-127466,127693-127730). The service stays in the
         /// current initial_objects operation, which ends at the reader's dispatch.</summary>
         private static void DryCutBeforeInitialClockRead()
         {

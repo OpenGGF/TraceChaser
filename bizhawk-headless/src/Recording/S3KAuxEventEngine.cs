@@ -295,12 +295,12 @@ namespace OpenGGF.BizHawk.Headless
         /// ring_consumed: one event per layout ring taken this row, in table
         /// order. Test_Ring_Collisions takes a ring with exactly one of two
         /// writes to its Ring_status_table word: $0604 on touch (loc_EAC6,
-        /// sonic3k.asm:18546) or -1 on a Lightning Shield attract
+        /// sonic3k.asm:18549) or -1 on a Lightning Shield attract
         /// (Test_Ring_Collisions_AttractRing, 18588). A word that was zero on
         /// the previous row and is non-zero now is one consumption; -1 marks
         /// the attract. Entry i pairs with the layout ring at
         /// Ring_start_addr_ROM - 2 * (Ring_start_addr_RAM - Ring_status_table)
-        /// + 4i (Load_Rings, 18238-18254), whose words are x then y.
+        /// + 4i (Load_Rings, 18268-18290), whose words are x then y.
         /// The glowing-spheres stage (zone $14) uses Ring_status_table_2 and
         /// is not covered. The first polled row of an engine is a baseline
         /// and emits nothing. Comparison and reconstruction input only.

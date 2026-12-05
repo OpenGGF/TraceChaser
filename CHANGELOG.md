@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Record S3K `ring_consumed` aux events: each Level-mode row names the
+  `Ring_status_table` index, layout x/y and touch (`$604`) or attract (`-1`)
+  kind of every ring newly taken. The first polled row of each engine or
+  segment is a baseline and reports nothing.
+- Split the S3K initial object pass at the first object that reads
+  `V_int_run_count` or the RNG, admitting a dry routine-zero V-int cut only
+  across reviewed clock-free callbacks.
+
 - Record whether each S3K run-gap row serviced its V-int, as the
   `gap_unserviced_vint_runs` companion to the admission census. Super
   Emerald results setup masks two rows around `j_LevelSetup`.

@@ -183,9 +183,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
         }
 
         /// <summary>Test_Ring_Collisions writes $0604 on touch and -1 on a
-        /// Lightning attract (sonic3k.asm:18546,18588). Entry i pairs with
+        /// Lightning attract (sonic3k.asm:18549,18588). Entry i pairs with
         /// the layout ring Load_Rings derives from the two start pointers
-        /// (18238-18254).</summary>
+        /// (18268-18290).</summary>
         private static void RingConsumedNamesEachTakenRing()
         {
             var rom = new byte[0x10000];
@@ -219,7 +219,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             host.SetU16(0xE700 + 5 * 2, 0x0603);
             AssertEx.Equal(0, Of(engine.ProcessFrame(2, host), "ring_consumed").Count);
 
-            // A clearing load (sub_EB1A, 18600-18609) lets the ring be taken again.
+            // A clearing load (sub_EB1A, 18599-18608) lets the ring be taken again.
             host.SetU16(0xE700 + 5 * 2, 0);
             AssertEx.Equal(0, Of(engine.ProcessFrame(3, host), "ring_consumed").Count);
             host.SetU16(0xE700 + 5 * 2, 0x0604);

@@ -325,9 +325,9 @@ namespace OpenGGF.BizHawk.Headless
             }
             if (pc == TriangleBumperSetUp) {
                 // Obj_GumballTriangleBumper's init, between its LEA and JSR
-                // SetUp_ObjAttributes (sonic3k.asm:127639-127676). The suffix
+                // SetUp_ObjAttributes (sonic3k.asm:127693-127730). The suffix
                 // copies ROM attributes, then reads $FF2020 and the players,
-                // may queue a spring SFX, and draws (sub_60F94, 127681-127706).
+                // may queue a spring SFX, and draws (sub_60F94, 127735-127760).
                 // Dry VInt_0 changes none of these inputs and reads neither
                 // the clock nor the RNG (633-670). Verify the native returns.
                 dryObjectTailCut = objectRoutine == 0x60F2E && returnPc == CallbackReturn
@@ -412,7 +412,7 @@ namespace OpenGGF.BizHawk.Headless
                         break;
                     // Obj_GumballTriangleBumper's init and loc_60F3E read only
                     // ROM attributes, $FF2020 and the players, then draw or
-                    // queue a spring SFX (sonic3k.asm:127639-127706).
+                    // queue a spring SFX (sonic3k.asm:127693-127760).
                     case 0x60F2E: case 0x60F3E:
                         return;
                     // Tails_Init returns without consuming input or a clock
@@ -447,7 +447,7 @@ namespace OpenGGF.BizHawk.Headless
 
         /// <summary>Initial-pass callbacks whose first invocation reads
         /// V_int_run_count or RNG_seed. Obj_GumballMachine copies
-        /// V_int_run_count into RNG_seed at $60C7A (sonic3k.asm:127404-127412).
+        /// V_int_run_count into RNG_seed at $60C7A (sonic3k.asm:127458-127466).
         /// The rule is keyed on that read, not on the zone or route.</summary>
         private static bool IsReviewedInitialClockReader(uint target)
         {
