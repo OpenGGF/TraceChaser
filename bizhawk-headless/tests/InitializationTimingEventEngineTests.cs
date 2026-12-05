@@ -662,6 +662,14 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     host.SetCpuRegister("M68K A0", 0xFFFFB206);
                     host.SetCpuRegister("M68K A1", 0x459B4);
                     host.FireExecuteCallback(0x1AB02);
+                    // ICZ crushing column: init only (routine 0).
+                    WriteLong(host, 0xB250, 0x8A44A);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB250);
+                    host.SetCpuRegister("M68K A1", 0x8A44A);
+                    host.Ram[0xB255] = 2;
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    host.Ram[0xB255] = 0;
+                    host.FireExecuteCallback(0x1AB02);
                     host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
                     var output = new StringWriter();
                     observer.FlushFrame(0, output);

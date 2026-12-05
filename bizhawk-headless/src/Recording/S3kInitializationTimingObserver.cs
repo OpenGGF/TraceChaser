@@ -467,6 +467,14 @@ namespace OpenGGF.BizHawk.Headless
                     // their inputs. Level_frame_counter is the main loop's.
                     case 0x53AD4: case 0x459B4:
                         return;
+                    // Obj_ICZCrushingColumn's init sets attributes, may create its
+                    // child, and selects its routine from the subtype; the wrapper
+                    // then runs SolidObjectFull and Sprite_CheckDelete
+                    // (sonic3k.asm:188022-188033,188051-188069). No clock or RNG
+                    // read. Later routines are not qualified here.
+                    case 0x8A44A:
+                        if (host.ReadMainRamByte(address + 5) == 0) return;
+                        break;
                     // Tails_Init returns without consuming input or a clock
                     // (26141-26196). The same SST callback can enter Control
                     // instead, which has not been qualified at this cut.
