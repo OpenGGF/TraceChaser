@@ -91,7 +91,7 @@ namespace OpenGGF.BizHawk.Headless
         /// <summary>
         /// aux_schema_extras for TRACE_PROFILE == "complete_run": the
         /// 12-name base list plus the 7 complete-run additions, in Lua
-        /// append order. Advertised UNCONDITIONALLY — hook-driven names
+        /// append order, then the native ring_consumed_per_frame. Advertised UNCONDITIONALLY — hook-driven names
         /// appear here even with the hooks off and no such event in the
         /// stream — and byte-identical in every (A)/(B)/(C) fixture. The
         /// standard recorder's env-armed cnz_event_ram_per_frame /
@@ -119,7 +119,9 @@ namespace OpenGGF.BizHawk.Headless
             "cnz_cylinder_execution_per_frame",
             "solid_object_cont_entry_per_frame",
             "collision_response_list_per_frame",
-            "collision_response_list_end_of_frame"
+            "collision_response_list_end_of_frame",
+            // Native addition: Ring_status_table consumption writes.
+            "ring_consumed_per_frame"
         };
 
         /// <summary>

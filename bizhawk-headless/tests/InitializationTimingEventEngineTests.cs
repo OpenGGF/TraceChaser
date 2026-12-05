@@ -29,6 +29,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("InitializationTiming dry Sonic history cut checks the live stack and later Tails routine", ReviewedDrySonicHistoryCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry DashDust cut checks the following lightning shield", ReviewedDryDashDustCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming inter-callback dry cut checks all three shield initializers", ReviewedDryInterCallbackShieldCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming dry cut before a reviewed clock read ends at the reader's dispatch", DryCutBeforeInitialClockRead, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming capped phases and provisional tails roll back publication", CappedInitializationRollsBack, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming empty SST tail can resume objects without skipping live work", EmptyObjectTail, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming verified native hook service and phase ordering", NativeHooks, game: "s3k"));
@@ -489,6 +490,75 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 observer.VerifyComplete();
                 AssertEx.Equal(true, output.ToString().Contains("\"phase\":\"initial_presentation\""));
             }
+        }
+
+        private enum ClockReadCase { Admitted, UnreviewedIntermediate, WetCut, ReaderNeverDispatched, NoCut }
+
+        /// <summary>A dry zero-routine cut inside Obj_GumballTriangleBumper's
+        /// init precedes Obj_GumballMachine's V_int_run_count -> RNG_seed copy
+        /// (sonic3k.asm:127458-127466,127693-127730). The service stays in the
+        /// current initial_objects operation, which ends at the reader's dispatch.</summary>
+        private static void DryCutBeforeInitialClockRead()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (ClockReadCase testCase in Enum.GetValues(typeof(ClockReadCase))) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    WriteLong(host, 0xB4EA, 0x60F2E);
+                    WriteLong(host, 0xB534, testCase == ClockReadCase.UnreviewedIntermediate ? 0x123456U : 0x60F2E);
+                    WriteLong(host, 0xB65C, 0x60C56);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    WriteLong(host, 0x8000 + 28, 92);
+                    WriteLong(host, 0x8000 + 32, 0xFFFFB4EA);
+                    WriteLong(host, 0x8000 + 62, 0x60F32);
+                    WriteLong(host, 0x8000 + 66, 0x1AB04);
+                    WriteLong(host, 0x8000 + 70, 0x6484);
+                    if (testCase == ClockReadCase.WetCut) {
+                        host.Ram[0xF730] = 1;
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
+                    if (testCase != ClockReadCase.NoCut) host.FireExecuteCallback(0x608);
+                    if (testCase == ClockReadCase.ReaderNeverDispatched) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x6484), "never dispatched");
+                        continue;
+                    }
+                    host.SetCpuRegister("M68K A0", 0xFFFFB534);
+                    host.SetCpuRegister("M68K A1", RamLongOf(host, 0xB534));
+                    if (testCase == ClockReadCase.UnreviewedIntermediate) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x1AB02);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB65C);
+                    host.SetCpuRegister("M68K A1", 0x60C56);
+                    host.FireExecuteCallback(0x1AB02);
+                    host.FireExecuteCallback(0x60C80);
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    observer.VerifyComplete();
+                    var operations = new List<string>();
+                    foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(output.ToString(),
+                            "\"phase\":\"(initial_[a-z]+)\"[^}]*\"operation\":\"([a-z_0-9]+)\""))
+                        operations.Add(match.Groups[1].Value + ":" + match.Groups[2].Value);
+                    string actual = string.Join(",", operations);
+                    string expected = testCase == ClockReadCase.NoCut
+                        ? "initial_placement:resume,initial_objects:resume,initial_objects:resume,initial_presentation:resume"
+                        : "initial_placement:resume,initial_objects:vint_0,initial_objects:resume,initial_objects:resume,initial_presentation:resume";
+                    AssertEx.Equal(expected, actual);
+                }
+            }
+        }
+
+        private static uint RamLongOf(FakeS1Host host, int address)
+        {
+            return (uint)((host.Ram[address] << 24) | (host.Ram[address + 1] << 16) | (host.Ram[address + 2] << 8) | host.Ram[address + 3]);
         }
 
         private static void ReviewedDryInterCallbackShieldCut()

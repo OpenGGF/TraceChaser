@@ -567,7 +567,7 @@ namespace OpenGGF.BizHawk.Headless
                 }
                 WriteLine(physics, S3KTraceCsvWriter.Header);
                 auxEngine = new S3KAuxEventEngine(
-                    S3KTraceProfile.CompleteRun);
+                    S3KTraceProfile.CompleteRun, rom);
             }
 
             internal void WriteLevelRow(
