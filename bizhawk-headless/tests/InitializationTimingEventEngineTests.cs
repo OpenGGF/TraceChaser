@@ -545,12 +545,14 @@ namespace OpenGGF.BizHawk.Headless.Tests
             }
         }
 
-        private enum ClockReadCase { Admitted, UnreviewedIntermediate, WetCut, ReaderNeverDispatched, NoCut }
+        private enum ClockReadCase { Admitted, AdmittedInAttributes, AttributesOtherCaller, UnreviewedIntermediate, WetCut, ReaderNeverDispatched, NoCut }
 
         /// <summary>A dry zero-routine cut inside Obj_GumballTriangleBumper's
         /// init precedes Obj_GumballMachine's V_int_run_count -> RNG_seed copy
-        /// (sonic3k.asm:127458-127466,127693-127730). The service stays in the
-        /// current initial_objects operation, which ends at the reader's dispatch.</summary>
+        /// (sonic3k.asm:127458-127466,127693-127730), either between its LEA and
+        /// JSR or inside the SetUp_ObjAttributes it calls (176992-177009). The
+        /// service stays in the current initial_objects operation, which ends at
+        /// the reader's dispatch. SetUp_ObjAttributes from another caller rejects.</summary>
         private static void DryCutBeforeInitialClockRead()
         {
             string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
@@ -568,9 +570,24 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     host.SetCpuRegister("M68K A7", 0xFFFF8000);
                     WriteLong(host, 0x8000 + 28, 92);
                     WriteLong(host, 0x8000 + 32, 0xFFFFB4EA);
-                    WriteLong(host, 0x8000 + 62, 0x60F32);
-                    WriteLong(host, 0x8000 + 66, 0x1AB04);
-                    WriteLong(host, 0x8000 + 70, 0x6484);
+                    bool inAttributes = testCase == ClockReadCase.AdmittedInAttributes
+                        || testCase == ClockReadCase.AttributesOtherCaller;
+                    if (inAttributes) {
+                        // Knuckles run BK2 row 315494: IRQ PC $84050 inside
+                        // SetUp_ObjAttributes, return $60F38, parent $1AB04.
+                        WriteLong(host, 0x8000 + 62, 0x84050);
+                        WriteLong(host, 0x8000 + 66, testCase == ClockReadCase.AttributesOtherCaller ? 0x60C60U : 0x60F38);
+                        WriteLong(host, 0x8000 + 70, 0x1AB04);
+                        WriteLong(host, 0x8000 + 74, 0x6484);
+                    } else {
+                        WriteLong(host, 0x8000 + 62, 0x60F32);
+                        WriteLong(host, 0x8000 + 66, 0x1AB04);
+                        WriteLong(host, 0x8000 + 70, 0x6484);
+                    }
+                    if (testCase == ClockReadCase.AttributesOtherCaller) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
                     if (testCase == ClockReadCase.WetCut) {
                         host.Ram[0xF730] = 1;
                         AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");

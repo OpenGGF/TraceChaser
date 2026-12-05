@@ -276,13 +276,15 @@ namespace OpenGGF.BizHawk.Headless
             const uint KnucklesInitAdvanced = 0x164AE;
             const uint KnucklesInitEnd = 0x1656C;
             bool knucklesInit = pc >= KnucklesInitAdvanced && pc < KnucklesInitEnd;
+            bool bumperAttributes = pc >= 0x84038 && pc < 0x84060;
             if (!betweenCallbacks) {
                 lastObjectTailDiagnostic += " return=" + RamLong(host, stack + 66).ToString("X6")
                     + " parent=" + RamLong(host, stack + 70).ToString("X6");
             }
             if (!betweenCallbacks && pc != AddToDmaQueue
                 && pc != ResetPlayerHistoryLoop && pc != DashDustInit
-                && pc != TriangleBumperSetUp && !onScreenTest && !knucklesInit) return false;
+                && pc != TriangleBumperSetUp && !onScreenTest && !knucklesInit
+                && !bumperAttributes) return false;
             if ((pointer & 0xFFFF0000) != 0xFFFF0000
                 && (pointer & 0xFFFF0000) != 0x00FF0000) return false;
             int current = (int)(pointer & 0xFFFF);
@@ -368,6 +370,18 @@ namespace OpenGGF.BizHawk.Headless
                     && returnPc == CallbackReturn && callerReturnPc == 0x6484;
                 dryObjectTailCut = admitted && host.ReadMainRamByte(0xF730) == 0;
                 return admitted;
+            }
+            if (bumperAttributes) {
+                // Inside SetUp_ObjAttributes (sonic3k.asm:176992-177009), called
+                // by Obj_GumballTriangleBumper's init (127693-127695) and
+                // returning to $60F38. It copies ROM attributes, sets the
+                // world-coordinates bit and advances the routine; the rest is
+                // the reviewed bumper init below. Verify the bumper slot's
+                // routine, the nested returns and the initial object pass.
+                dryObjectTailCut = objectRoutine == 0x60F2E && returnPc == 0x60F38
+                    && callerReturnPc == CallbackReturn && RamLong(host, stack + 74) == 0x6484
+                    && host.ReadMainRamByte(0xF730) == 0;
+                return dryObjectTailCut;
             }
             if (pc == TriangleBumperSetUp) {
                 // Obj_GumballTriangleBumper's init, between its LEA and JSR
