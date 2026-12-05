@@ -3,7 +3,7 @@
 ## Unreleased
 
 - Admit an S3K initial-object V-int, wet or dry, inside a tail-jumped
-  `Sprite_OnScreen_Test`, which reads neither clock nor RNG. A JSR caller or
+  `Sprite_OnScreen_Test` or `Draw_Sprite`, which read neither clock nor RNG. A JSR caller or
   another parent still rejects, and a wet cut cannot pass a later clock read.
   Rejections now report the saved return and parent addresses. Also admit a
   cut inside `Knuckles_Init` after its routine advance, and qualify the ICZ

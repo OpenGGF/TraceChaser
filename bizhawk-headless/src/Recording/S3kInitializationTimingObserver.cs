@@ -269,7 +269,10 @@ namespace OpenGGF.BizHawk.Headless
             const uint OnScreenTestEnd = 0x1B5B0;
             bool betweenCallbacks = pc == 0x1AAFC || pc == 0x1AAFE || pc == 0x1AB00
                 || pc == 0x1AB02 || pc == CallbackReturn || pc == 0x1AB08;
-            bool onScreenTest = pc >= OnScreenTestStart && pc < OnScreenTestEnd;
+            const uint DrawSpriteStart = 0x1ABC6;
+            const uint DrawSpriteEnd = 0x1ABE8;
+            bool onScreenTest = (pc >= OnScreenTestStart && pc < OnScreenTestEnd)
+                || (pc >= DrawSpriteStart && pc < DrawSpriteEnd);
             const uint KnucklesInitAdvanced = 0x164AE;
             const uint KnucklesInitEnd = 0x1656C;
             bool knucklesInit = pc >= KnucklesInitAdvanced && pc < KnucklesInitEnd;
@@ -312,8 +315,10 @@ namespace OpenGGF.BizHawk.Headless
             if (onScreenTest) {
                 // Sprite_OnScreen_Test (sonic3k.asm:37302-37319) reads x_pos and
                 // Camera_X_pos_coarse_back, then tail-branches to Draw_Sprite or
-                // to Delete_Current_Sprite after clearing the respawn bit. It
-                // reads neither the clock nor the RNG. VInt_0_Level only uploads
+                // to Delete_Current_Sprite after clearing the respawn bit.
+                // Draw_Sprite (36171-36190) only appends the object to
+                // Sprite_table_input, which VInt_0 never reads outside
+                // Competition mode. Neither reads the clock or the RNG. VInt_0_Level only uploads
                 // the palette and publishes H-int control when wet (606-631) and
                 // does neither when dry (633-670), so no input changes. Admit
                 // only the tail-jumped form: the saved return is the object

@@ -30,7 +30,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("InitializationTiming dry DashDust cut checks the following lightning shield", ReviewedDryDashDustCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming inter-callback dry cut checks all three shield initializers", ReviewedDryInterCallbackShieldCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry cut before a reviewed clock read ends at the reader's dispatch", DryCutBeforeInitialClockRead, game: "s3k"));
-            tests.Add(new TestMain.TestCase("InitializationTiming admits a cut inside a tail-jumped Sprite_OnScreen_Test", OnScreenTestTailCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming admits a cut inside a tail-jumped Sprite_OnScreen_Test or Draw_Sprite", OnScreenTestTailCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming admits a cut inside Knuckles_Init after its routine advance", KnucklesInitTailCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming capped phases and provisional tails roll back publication", CappedInitializationRollsBack, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming empty SST tail can resume objects without skipping live work", EmptyObjectTail, game: "s3k"));
@@ -558,7 +558,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             }
         }
 
-        private enum OnScreenCase { Admitted, AdmittedWet, JsrCaller, OtherParent, WetBeforeClockReader }
+        private enum OnScreenCase { Admitted, AdmittedWet, AdmittedDrawSprite, JsrCaller, OtherParent, WetBeforeClockReader }
 
         /// <summary>A dry zero-routine cut inside Sprite_OnScreen_Test
         /// (sonic3k.asm:37302-37319) that an object callback tail-jumped to.
@@ -581,7 +581,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     host.SetCpuRegister("M68K A7", 0xFFFF8000);
                     WriteLong(host, 0x8000 + 28, 103);
                     WriteLong(host, 0x8000 + 32, 0xFFFFB1BC);
-                    WriteLong(host, 0x8000 + 62, 0x1B58C);
+                    // Draw_Sprite shape: Knuckles run BK2 row 222028, IRQ PC $1ABCA,
+                    // slot $B4A0, D7 93, tail-jumped from its callback.
+                    WriteLong(host, 0x8000 + 62, testCase == OnScreenCase.AdmittedDrawSprite ? 0x1ABCAU : 0x1B58C);
                     WriteLong(host, 0x8000 + 66, testCase == OnScreenCase.JsrCaller ? 0x123456U : 0x1AB04);
                     WriteLong(host, 0x8000 + 70, testCase == OnScreenCase.OtherParent ? 0x7000U : 0x6484);
                     if (testCase == OnScreenCase.AdmittedWet) host.Ram[0xF730] = 1;
