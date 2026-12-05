@@ -265,11 +265,18 @@ namespace OpenGGF.BizHawk.Headless
             const uint ResetPlayerHistoryLoop = 0x10DF4;
             const uint DashDustInit = 0x18B54;
             const uint TriangleBumperSetUp = 0x60F32;
+            const uint OnScreenTestStart = 0x1B588;
+            const uint OnScreenTestEnd = 0x1B5B0;
             bool betweenCallbacks = pc == 0x1AAFC || pc == 0x1AAFE || pc == 0x1AB00
                 || pc == 0x1AB02 || pc == CallbackReturn || pc == 0x1AB08;
+            bool onScreenTest = pc >= OnScreenTestStart && pc < OnScreenTestEnd;
+            if (!betweenCallbacks) {
+                lastObjectTailDiagnostic += " return=" + RamLong(host, stack + 66).ToString("X6")
+                    + " parent=" + RamLong(host, stack + 70).ToString("X6");
+            }
             if (!betweenCallbacks && pc != AddToDmaQueue
                 && pc != ResetPlayerHistoryLoop && pc != DashDustInit
-                && pc != TriangleBumperSetUp) return false;
+                && pc != TriangleBumperSetUp && !onScreenTest) return false;
             if ((pointer & 0xFFFF0000) != 0xFFFF0000
                 && (pointer & 0xFFFF0000) != 0x00FF0000) return false;
             int current = (int)(pointer & 0xFFFF);
@@ -298,9 +305,23 @@ namespace OpenGGF.BizHawk.Headless
             uint returnPc = RamLong(host, stack + 66);
             uint callerReturnPc = RamLong(host, stack + 70);
             uint objectRoutine = RamLong(host, current);
-            lastObjectTailDiagnostic += " return=" + returnPc.ToString("X6")
-                + " parent=" + callerReturnPc.ToString("X6")
-                + " object=" + objectRoutine.ToString("X6");
+            lastObjectTailDiagnostic += " object=" + objectRoutine.ToString("X6");
+            if (onScreenTest) {
+                // Sprite_OnScreen_Test (sonic3k.asm:37302-37319) reads x_pos and
+                // Camera_X_pos_coarse_back, then tail-branches to Draw_Sprite or
+                // to Delete_Current_Sprite after clearing the respawn bit. It
+                // reads neither the clock nor the RNG. VInt_0_Level only uploads
+                // the palette and publishes H-int control when wet (606-631) and
+                // does neither when dry (633-670), so no input changes. Admit
+                // only the tail-jumped form: the saved return is the object
+                // callback's and its caller is the initial object pass, so no
+                // unreviewed object code resumes. A wet cut never takes the
+                // pre-clock-read split, and later dispatches still need
+                // independent closure validation.
+                bool tailJumped = returnPc == CallbackReturn && callerReturnPc == 0x6484;
+                dryObjectTailCut = tailJumped && host.ReadMainRamByte(0xF730) == 0;
+                return tailJumped;
+            }
             if (pc == ResetPlayerHistoryLoop) {
                 // Sonic_Init -> Reset_Player_Position_Array (sonic3k.asm:
                 // 21967-21977,22202-22218). The suffix fills RAM and returns.
