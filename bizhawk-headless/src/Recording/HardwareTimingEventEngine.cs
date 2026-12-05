@@ -369,7 +369,13 @@ namespace OpenGGF.BizHawk.Headless
         {
             bool modeChanged = priorGameMode.HasValue
                 && priorGameMode.Value != gameMode;
+            // loc_64DC clears the loading bit after the initial sprite pass
+            // (sonic3k.asm:7906-7915). It leaves that pass's FIFO entries live.
+            bool levelLoadReleased = modeChanged
+                && S3KRam.IsLevelFamilyMode(gameMode)
+                && priorGameMode.Value == (gameMode | 0x80);
             bool levelResetObservation = modeChanged
+                && !levelLoadReleased
                 && S3KRam.IsLevelFamilyMode(gameMode)
                 && ((gameMode & 0x80) != 0
                     || (S3KRam.IsLevelFamilyMode(priorGameMode.Value)
@@ -382,9 +388,8 @@ namespace OpenGGF.BizHawk.Headless
             if (levelResetObservation)
             {
                 // Level clears the old Kos state before the first observable
-                // $8C loading sample. Work first observed there, or after the
-                // later $8C->$0C loading-bit exit, was queued after that clear
-                // and keeps normal FIFO identity and ordinals.
+                // $8C loading sample. Work first observed there was queued
+                // after that clear and gets its own FIFO identity.
                 return physicalCount == 0
                     ? ModuleTransition.QueueReset
                     : ModuleTransition.QueueResetAndReconcile;
@@ -397,7 +402,7 @@ namespace OpenGGF.BizHawk.Headless
                 // fence until its delayed physical clear is observed.
                 return ModuleTransition.QueueReset;
             }
-            if (modeChanged)
+            if (modeChanged && !levelLoadReleased)
             {
                 // Title_Screen and Level bulk-clear the complete queue RAM
                 // during mode changes (sonic3k.asm:5391-5397,7507-7516).

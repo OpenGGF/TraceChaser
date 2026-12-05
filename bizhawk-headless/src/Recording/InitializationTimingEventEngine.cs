@@ -21,6 +21,7 @@ namespace OpenGGF.BizHawk.Headless
         private long loadOrdinal;
         private long? firstRepresentedLoad;
         private int phaseOrdinal;
+        private long physicalBoundary;
         private PhaseIdentity active;
 
         public string ActivePhase { get { return active == null ? null : active.Phase; } }
@@ -35,6 +36,7 @@ namespace OpenGGF.BizHawk.Headless
             internal int Ordinal;
             internal string Phase;
             internal string Fingerprint;
+            internal long DependencyReads;
         }
 
         private sealed class Observation
@@ -66,6 +68,40 @@ namespace OpenGGF.BizHawk.Headless
         public void ObserveZeroRoutineInterrupt()
         {
             if (active != null) Add(active, "vint_0");
+        }
+
+        internal void ObserveInitialObjectDependencyRead()
+        {
+            PhaseIdentity phase = RequireInitialObjects();
+            phase.DependencyReads = checked(phase.DependencyReads + 1);
+        }
+
+        /// <summary>
+        /// Starts a recorder-only proof between an observed interrupt and its
+        /// proposed initial-object boundary. Call the returned operation at
+        /// the other end, after reporting every clock/RNG read in between.
+        /// Only the qualified service, never the proof state, goes on wire.
+        /// </summary>
+        internal Action BeginInitialObjectInterruptCut()
+        {
+            PhaseIdentity phase = RequireInitialObjects();
+            long dependencyReads = phase.DependencyReads;
+            long boundary = physicalBoundary;
+            bool used = false;
+            return () => {
+                if (used || active != phase || physicalBoundary != boundary
+                    || phase.DependencyReads != dependencyReads)
+                    throw new InvalidOperationException("initial-object interrupt crosses a clock/RNG read or recording boundary, or was already recorded");
+                used = true;
+                Add(phase, "vint_0");
+            };
+        }
+
+        private PhaseIdentity RequireInitialObjects()
+        {
+            if (active == null || active.Phase != "initial_objects")
+                throw new InvalidOperationException("initial-object cut outside the active phase");
+            return active;
         }
 
         public void ObserveOrdinaryInterrupt()
@@ -111,10 +147,15 @@ namespace OpenGGF.BizHawk.Headless
                 writer.Write("\"}\n");
             }
             pending.Clear();
+            physicalBoundary = checked(physicalBoundary + 1);
         }
 
         /// <summary>Unrepresented rows have no input authority; retain only the live phase identity.</summary>
-        public void DiscardUnrepresentedFrame() { pending.Clear(); }
+        public void DiscardUnrepresentedFrame()
+        {
+            pending.Clear();
+            physicalBoundary = checked(physicalBoundary + 1);
+        }
 
         public void VerifyComplete()
         {

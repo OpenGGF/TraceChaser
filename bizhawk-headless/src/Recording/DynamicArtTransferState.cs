@@ -23,7 +23,8 @@ namespace OpenGGF.BizHawk.Headless
     public enum DynamicArtTransferPhase
     {
         Submitted,
-        Completed
+        Completed,
+        Discarded
     }
 
     /// <summary>
@@ -37,6 +38,7 @@ namespace OpenGGF.BizHawk.Headless
         private readonly string profileId;
         private readonly HashSet<int> submissionCallbacks;
         private readonly HashSet<int> completionCallbacks;
+        private readonly HashSet<int> discardCallbacks;
 
         public DynamicArtCallbackValidator(DynamicArtRomProfile.GameProfile profile)
         {
@@ -45,6 +47,7 @@ namespace OpenGGF.BizHawk.Headless
             profileId = profile.Id;
             submissionCallbacks = new HashSet<int>();
             completionCallbacks = new HashSet<int>();
+            discardCallbacks = new HashSet<int>(profile.DmaDiscardSites);
             for (int index = 0; index < profile.DecisionWindows.Count; index++)
             {
                 submissionCallbacks.Add(profile.DecisionWindows[index].ReturnAddress);
@@ -92,9 +95,14 @@ namespace OpenGGF.BizHawk.Headless
         internal void ValidateCallback(
             DynamicArtTransferPhase phase, int romCallbackPc)
         {
-            ISet<int> allowed = phase == DynamicArtTransferPhase.Submitted
-                ? submissionCallbacks
-                : completionCallbacks;
+            ISet<int> allowed;
+            switch (phase)
+            {
+                case DynamicArtTransferPhase.Submitted: allowed = submissionCallbacks; break;
+                case DynamicArtTransferPhase.Completed: allowed = completionCallbacks; break;
+                case DynamicArtTransferPhase.Discarded: allowed = discardCallbacks; break;
+                default: throw new ArgumentOutOfRangeException("phase");
+            }
             if (!allowed.Contains(romCallbackPc))
             {
                 throw new ArgumentException(
@@ -248,11 +256,11 @@ namespace OpenGGF.BizHawk.Headless
             ValidateNonnegative(logicalEdgeIndex, "logicalEdgeIndex");
             ValidateNonnegative(publicationFrame, "publicationFrame");
             if (submissionOrigin != DynamicArtSubmissionOrigin.Segment
-                && !(phase == DynamicArtTransferPhase.Completed
+                && !(phase != DynamicArtTransferPhase.Submitted
                     && submissionOrigin == DynamicArtSubmissionOrigin.RunGap))
             {
                 throw new ArgumentException(
-                    "segment edge must be segment-owned or complete inherited run-gap work",
+                    "segment edge must be segment-owned or retire inherited run-gap work",
                     "submissionOrigin");
             }
 
@@ -1068,7 +1076,13 @@ namespace OpenGGF.BizHawk.Headless
 
         internal static string PhaseWire(DynamicArtTransferPhase phase)
         {
-            return phase == DynamicArtTransferPhase.Submitted ? "submitted" : "completed";
+            switch (phase)
+            {
+                case DynamicArtTransferPhase.Submitted: return "submitted";
+                case DynamicArtTransferPhase.Completed: return "completed";
+                case DynamicArtTransferPhase.Discarded: return "discarded";
+                default: throw new ArgumentOutOfRangeException("phase");
+            }
         }
 
         internal static string Dec(int value)

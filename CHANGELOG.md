@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Record whether each S3K run-gap row serviced its V-int, as the
+  `gap_unserviced_vint_runs` companion to the admission census. Super
+  Emerald results setup masks two rows around `j_LevelSetup`.
+
 - Continue a USA Sonic CD `--scd-run` movie through a natural Metallic
   Madness act 3 ending into the returning title. Record ENDING.MMD at Start,
   the selected ending stream at its first whole bank and TITLEM at its first
