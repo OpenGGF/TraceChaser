@@ -416,7 +416,16 @@ namespace OpenGGF.BizHawk.Headless
             // the suffix is the zone checks plus the reviewed
             // PLCLoad_AnimalsAndExplosion and loc_64DC tail. Competition mode
             // branches to loc_663A instead, which is not reviewed here.
-            return pc >= 0x75D2 && pc < 0x75FA && returnPc == 0x64BA
+            if (pc >= 0x75D2 && pc < 0x75FA && returnPc == 0x64BA
+                && S3KRam.U16(host, 0xFFE8) == 0) return true;
+
+            // The presentation body between LoadWaterPalette's return and the
+            // GetDemoPtr call: clearing Water_palette_line_2, then unlocking
+            // both controllers (7890-7893, $649A-$64BA). A dry VInt_0 reads
+            // neither Water_palette nor the controller locks; a wet one can
+            // upload Water_palette, so only the dry cut is admitted. The suffix
+            // is the GetDemoPtr cut above, outside Competition mode.
+            return pc >= 0x649A && pc < 0x64BA && waterFlag == 0
                 && S3KRam.U16(host, 0xFFE8) == 0;
         }
 
