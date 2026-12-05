@@ -26,6 +26,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("InitializationTiming actual remaining callbacks validate relocated service", ReviewedRemainingCallbacks, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming water skim DMA tail checks both native return addresses", ReviewedSkimDmaTail, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming post-animation PLC cut checks native PC and return", ReviewedPostAnimationPlcCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming post-animation GetDemoPtr cut checks return and Competition mode", ReviewedPostAnimationDemoPtrCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry Sonic history cut checks the live stack and later Tails routine", ReviewedDrySonicHistoryCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry DashDust cut checks the following lightning shield", ReviewedDryDashDustCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming inter-callback dry cut checks all three shield initializers", ReviewedDryInterCallbackShieldCut, game: "s3k"));
@@ -409,6 +410,44 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     observer.VerifyComplete();
                     string[] lines = output.ToString().TrimEnd().Split('\n');
                     AssertEx.Equal(true, lines[lines.Length - 3].Contains("\"operation\":\"hold\""));
+                    AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"phase\":\"initial_presentation\""));
+                    AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"operation\":\"vint_0\""));
+                    AssertEx.Equal(true, lines[lines.Length - 1].Contains("\"operation\":\"resume\""));
+                }
+            }
+        }
+
+        /// <summary>A cut inside GetDemoPtr (sonic3k.asm:9489-9499) after
+        /// animation entry. Native shape from the Knuckles run, BK2 row 243670:
+        /// IRQ PC $75D8, return $64BA, dry. Competition mode or another return
+        /// must reject.</summary>
+        private static void ReviewedPostAnimationDemoPtrCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (int broken in new[] { -1, 0, 1 }) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    WriteLong(host, 0x8000 + 62, 0x75D8);
+                    WriteLong(host, 0x8000 + 66, broken == 0 ? 0x64DCU : 0x64BAU);
+                    if (broken == 1) host.Ram[0xFFE9] = 1;
+                    if (broken >= 0) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "after animation entry");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    host.FireExecuteCallback(0x64DC);
+                    observer.FlushFrame(1, output);
+                    observer.VerifyComplete();
+                    string[] lines = output.ToString().TrimEnd().Split('\n');
                     AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"phase\":\"initial_presentation\""));
                     AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"operation\":\"vint_0\""));
                     AssertEx.Equal(true, lines[lines.Length - 1].Contains("\"operation\":\"resume\""));

@@ -407,7 +407,17 @@ namespace OpenGGF.BizHawk.Headless
             // match the dry path (633-670). None of these operations read the
             // interrupt or RNG counters. Retain the existing pre-animation
             // presentation cut for this independently proved tail.
-            return pc >= 0x172C && pc < 0x1746 && returnPc == 0x64DC;
+            if (pc >= 0x172C && pc < 0x1746 && returnPc == 0x64DC) return true;
+
+            // GetDemoPtr ($75D2-$75FA, 9489-9499), called just before the
+            // zone checks that lead into the tail above (7893-7907). It sets
+            // the demo pointer, controller words and Demo_start_button; VInt_0
+            // polls no pads and reads none of them. Outside Competition mode
+            // the suffix is the zone checks plus the reviewed
+            // PLCLoad_AnimalsAndExplosion and loc_64DC tail. Competition mode
+            // branches to loc_663A instead, which is not reviewed here.
+            return pc >= 0x75D2 && pc < 0x75FA && returnPc == 0x64BA
+                && S3KRam.U16(host, 0xFFE8) == 0;
         }
 
         private void ValidateIndependentObjectDispatch(IGpgxHost host)
