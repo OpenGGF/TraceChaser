@@ -270,13 +270,16 @@ namespace OpenGGF.BizHawk.Headless
             bool betweenCallbacks = pc == 0x1AAFC || pc == 0x1AAFE || pc == 0x1AB00
                 || pc == 0x1AB02 || pc == CallbackReturn || pc == 0x1AB08;
             bool onScreenTest = pc >= OnScreenTestStart && pc < OnScreenTestEnd;
+            const uint KnucklesInitAdvanced = 0x164AE;
+            const uint KnucklesInitEnd = 0x1656C;
+            bool knucklesInit = pc >= KnucklesInitAdvanced && pc < KnucklesInitEnd;
             if (!betweenCallbacks) {
                 lastObjectTailDiagnostic += " return=" + RamLong(host, stack + 66).ToString("X6")
                     + " parent=" + RamLong(host, stack + 70).ToString("X6");
             }
             if (!betweenCallbacks && pc != AddToDmaQueue
                 && pc != ResetPlayerHistoryLoop && pc != DashDustInit
-                && pc != TriangleBumperSetUp && !onScreenTest) return false;
+                && pc != TriangleBumperSetUp && !onScreenTest && !knucklesInit) return false;
             if ((pointer & 0xFFFF0000) != 0xFFFF0000
                 && (pointer & 0xFFFF0000) != 0x00FF0000) return false;
             int current = (int)(pointer & 0xFFFF);
@@ -343,6 +346,23 @@ namespace OpenGGF.BizHawk.Headless
                     && returnPc == CallbackReturn && callerReturnPc == 0x6484
                     && host.ReadMainRamByte(0xF730) == 0;
                 return dryObjectTailCut;
+            }
+            if (knucklesInit) {
+                // Obj_Knuckles falls through Knuckles_Normal into Knuckles_Init
+                // (sonic3k.asm:30389-30426), whose rts returns to the object
+                // pass. After the routine advance, the suffix reads
+                // Last_star_post_hit, Special_bonus_entry_flag and the player's
+                // position and art, writes the saved-state words and fills the
+                // position history (Reset_Player_Position_Array, 22202-22218).
+                // It reads neither the clock nor the RNG. VInt_0_Level only
+                // uploads the palette and publishes H-int control when wet
+                // (606-631) and does neither when dry (633-670). Verify the
+                // player slot, routine, advanced state and native returns.
+                bool admitted = current == S3KRam.PlayerBase && objectRoutine == 0x16444
+                    && host.ReadMainRamByte(current + 5) == 2
+                    && returnPc == CallbackReturn && callerReturnPc == 0x6484;
+                dryObjectTailCut = admitted && host.ReadMainRamByte(0xF730) == 0;
+                return admitted;
             }
             if (pc == TriangleBumperSetUp) {
                 // Obj_GumballTriangleBumper's init, between its LEA and JSR
