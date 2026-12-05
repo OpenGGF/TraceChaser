@@ -25,7 +25,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("InitializationTiming initial-object service requires proven semantic cut", InitialObjectCuts, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming actual remaining callbacks validate relocated service", ReviewedRemainingCallbacks, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming water skim DMA tail checks both native return addresses", ReviewedSkimDmaTail, game: "s3k"));
-            tests.Add(new TestMain.TestCase("InitializationTiming dry post-animation PLC cut checks native PC and return", ReviewedPostAnimationPlcCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming post-animation PLC cut checks native PC and return", ReviewedPostAnimationPlcCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry Sonic history cut checks the live stack and later Tails routine", ReviewedDrySonicHistoryCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry DashDust cut checks the following lightning shield", ReviewedDryDashDustCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming inter-callback dry cut checks all three shield initializers", ReviewedDryInterCallbackShieldCut, game: "s3k"));
@@ -393,10 +393,13 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     var output = new StringWriter();
                     observer.FlushFrame(0, output);
                     host.SetCpuRegister("M68K A7", 0xFFFF8000);
-                    WriteLong(host, 0x8000 + 62, broken == 0 ? 0x1738U : 0x1736U);
+                    // -1: dry free-slot branch; 2: the Knuckles run's wet HCZ
+                    // shape at Load_PLC_Raw's entry (BK2 row 222778). Negative
+                    // controls: 0 is past Load_PLC_Raw, 1 returns elsewhere.
+                    WriteLong(host, 0x8000 + 62, broken == 0 ? 0x1746U : broken == 2 ? 0x172CU : 0x1736U);
                     WriteLong(host, 0x8000 + 66, broken == 1 ? 0x64CEU : 0x64DCU);
                     host.Ram[0xF730] = broken == 2 ? (byte)1 : (byte)0;
-                    if (broken >= 0) {
+                    if (broken == 0 || broken == 1) {
                         AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "after animation entry");
                         continue;
                     }

@@ -397,13 +397,17 @@ namespace OpenGGF.BizHawk.Headless
 
             // PLCLoad_AnimalsAndExplosion tail-jumps to Load_PLC_Raw and
             // returns straight to loc_64DC (sonic3k.asm:7896-7907,
-            // 180966-180974). $1736 is its native free-slot search branch
-            // (2063-2070). Dry VInt_0 doesn't drain Nemesis or DMA, poll pads,
-            // or change any inputs of Animate_Tiles, the dry water skip,
-            // palette setup, or the pending PLC submissions. Those operations
-            // don't read the interrupt or RNG counters. Retain the existing
-            // pre-animation presentation cut for this independently proved tail.
-            return pc == 0x1736 && returnPc == 0x64DC && waterFlag == 0;
+            // 180966-180974). Load_PLC_Raw ($172C-$1746, 2063-2083) only finds
+            // a free Nem_decomp_queue slot and copies the PLC entries; the
+            // suffix after loc_64DC fades the palette to black and writes the
+            // controller, star-post and game-mode words (7906-7915). VInt_0
+            // doesn't drain Nemesis or DMA or poll pads. When wet it also
+            // uploads the current palette to CRAM and the H-int counter to the
+            // VDP (606-631); those are hardware writes, and its RAM effects
+            // match the dry path (633-670). None of these operations read the
+            // interrupt or RNG counters. Retain the existing pre-animation
+            // presentation cut for this independently proved tail.
+            return pc >= 0x172C && pc < 0x1746 && returnPc == 0x64DC;
         }
 
         private void ValidateIndependentObjectDispatch(IGpgxHost host)

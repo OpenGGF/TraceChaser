@@ -8,7 +8,8 @@
   Rejections now report the saved return and parent addresses. Also admit a
   cut inside `Knuckles_Init` after its routine advance, and qualify the ICZ
   teleporter, its beam and the ICZ crushing column's init as later callbacks
-  after a dry cut.
+  after a dry cut. Widen the post-animation cut to all of the tail-called
+  `Load_PLC_Raw`, wet or dry.
 
 - Record S3K `ring_consumed` aux events: each Level-mode row names the
   `Ring_status_table` index, layout x/y and touch (`$604`) or attract (`-1`)
