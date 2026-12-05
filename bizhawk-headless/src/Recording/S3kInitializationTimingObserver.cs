@@ -544,6 +544,26 @@ namespace OpenGGF.BizHawk.Headless
                     // loop's; no clock or RNG read. Only this init callback.
                     case 0x2582E:
                         return;
+                    // The rest of the Knuckles run's LRZ initial pass (BK2 row 404494).
+                    // Obj_Spring's init sets attributes from the subtype, Reverse_gravity_flag,
+                    // Competition_mode and Current_zone, then returns (47545-47694).
+                    // Obj_LRZButtonHorizontal and Obj_LRZDoor fall into their solid check,
+                    // Level_trigger_array test, Play_SFX (a Z80 RAM write) or GetSineCosine
+                    // and Sprite_OnScreen_Test (88267-88319, 88061-88110).
+                    // Obj_LRZOrbitingSpikeBallHorizontal reads Level_frame_counter and the
+                    // sine table and draws through loc_1B666 (89123-89193, 37412-37428).
+                    // Obj_CollapsingBridge sets zone attributes and falls into loc_2095E
+                    // with a clear collapse flag: SolidObjectTop and Sprite_OnScreen_Test
+                    // (44931-45212). None reads V_int_run_count, Lag_frame_count or the RNG.
+                    case 0x22D06: case 0x42CD6: case 0x4292A: case 0x43B3A: case 0x20630:
+                        return;
+                    // Obj_Toxomister enters Obj_WaitOffscreen, which while the slot is not
+                    // yet on screen only draws or deletes it (196781-196782, 180362-180394).
+                    // Once on screen it restores the init, which reads V_int_run_count in
+                    // sub_8FF5A (196966-196972), so that case is not qualified.
+                    case 0x8FD30:
+                        if ((host.ReadMainRamByte(address + 4) & 0x80) == 0) return;
+                        break;
                     // Tails_Init returns without consuming input or a clock
                     // (26141-26196). The same SST callback can enter Control
                     // instead, which has not been qualified at this cut.

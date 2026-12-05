@@ -7,8 +7,10 @@
   another parent still rejects, and a wet cut cannot pass a later clock read.
   Rejections now report the saved return and parent addresses. Also admit a
   cut inside `Knuckles_Init` after its routine advance, and qualify the ICZ
-  teleporter, its beam, the ICZ crushing column's init and the LRZ solid
-  moving platform's init as later callbacks after a dry cut. Widen the post-animation cut to all of the tail-called
+  teleporter, its beam, the ICZ crushing column's init and, in LRZ, the
+  solid moving platform, spring, button, door, orbiting spike ball and
+  collapsing bridge inits, and the Toxomister init while off screen, as
+  later callbacks after a dry cut. Widen the post-animation cut to all of the tail-called
   `Load_PLC_Raw`, wet or dry, and, outside Competition mode, to the
   `GetDemoPtr` call before it, the dry `Water_palette_line_2` clear and a dry
   cut in the tail-jumped `AnimateTiles_DoAniPLC` or its `Add_To_DMA_Queue`

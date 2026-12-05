@@ -753,6 +753,36 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     WriteLong(host, 0xB29A, 0x2588C);
                     host.SetCpuRegister("M68K A1", 0x2588C);
                     AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    // The rest of the LRZ pass (BK2 row 404494): spring, button, door,
+                    // orbiting spike ball and collapsing bridge inits.
+                    WriteLong(host, 0xB2E4, 0x22D06);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB2E4);
+                    host.SetCpuRegister("M68K A1", 0x22D06);
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB32E, 0x42CD6);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB32E);
+                    host.SetCpuRegister("M68K A1", 0x42CD6);
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB378, 0x4292A);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB378);
+                    host.SetCpuRegister("M68K A1", 0x4292A);
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB3C2, 0x43B3A);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB3C2);
+                    host.SetCpuRegister("M68K A1", 0x43B3A);
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB40C, 0x20630);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB40C);
+                    host.SetCpuRegister("M68K A1", 0x20630);
+                    host.FireExecuteCallback(0x1AB02);
+                    // Toxomister: only while its slot is not yet on screen.
+                    WriteLong(host, 0xB456, 0x8FD30);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB456);
+                    host.SetCpuRegister("M68K A1", 0x8FD30);
+                    host.Ram[0xB45A] = 0x84;
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    host.Ram[0xB45A] = 0x04;
+                    host.FireExecuteCallback(0x1AB02);
                     host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
                     var output = new StringWriter();
                     observer.FlushFrame(0, output);
