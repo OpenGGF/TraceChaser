@@ -25,11 +25,14 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("InitializationTiming initial-object service requires proven semantic cut", InitialObjectCuts, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming actual remaining callbacks validate relocated service", ReviewedRemainingCallbacks, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming water skim DMA tail checks both native return addresses", ReviewedSkimDmaTail, game: "s3k"));
-            tests.Add(new TestMain.TestCase("InitializationTiming dry post-animation PLC cut checks native PC and return", ReviewedPostAnimationPlcCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming post-animation PLC cut checks native PC and return", ReviewedPostAnimationPlcCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming post-animation AniPLC, palette-clear and GetDemoPtr cuts check return, water and Competition mode", ReviewedPostAnimationDemoPtrCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry Sonic history cut checks the live stack and later Tails routine", ReviewedDrySonicHistoryCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry DashDust cut checks the following lightning shield", ReviewedDryDashDustCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming inter-callback dry cut checks all three shield initializers", ReviewedDryInterCallbackShieldCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry cut before a reviewed clock read ends at the reader's dispatch", DryCutBeforeInitialClockRead, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming admits a cut inside a tail-jumped Sprite_OnScreen_Test or Draw_Sprite", OnScreenTestTailCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming admits a cut inside Knuckles_Init after its routine advance", KnucklesInitTailCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming capped phases and provisional tails roll back publication", CappedInitializationRollsBack, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming empty SST tail can resume objects without skipping live work", EmptyObjectTail, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming verified native hook service and phase ordering", NativeHooks, game: "s3k"));
@@ -391,10 +394,13 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     var output = new StringWriter();
                     observer.FlushFrame(0, output);
                     host.SetCpuRegister("M68K A7", 0xFFFF8000);
-                    WriteLong(host, 0x8000 + 62, broken == 0 ? 0x1738U : 0x1736U);
+                    // -1: dry free-slot branch; 2: the Knuckles run's wet HCZ
+                    // shape at Load_PLC_Raw's entry (BK2 row 222778). Negative
+                    // controls: 0 is past Load_PLC_Raw, 1 returns elsewhere.
+                    WriteLong(host, 0x8000 + 62, broken == 0 ? 0x1746U : broken == 2 ? 0x172CU : 0x1736U);
                     WriteLong(host, 0x8000 + 66, broken == 1 ? 0x64CEU : 0x64DCU);
                     host.Ram[0xF730] = broken == 2 ? (byte)1 : (byte)0;
-                    if (broken >= 0) {
+                    if (broken == 0 || broken == 1) {
                         AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "after animation entry");
                         continue;
                     }
@@ -404,6 +410,57 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     observer.VerifyComplete();
                     string[] lines = output.ToString().TrimEnd().Split('\n');
                     AssertEx.Equal(true, lines[lines.Length - 3].Contains("\"operation\":\"hold\""));
+                    AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"phase\":\"initial_presentation\""));
+                    AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"operation\":\"vint_0\""));
+                    AssertEx.Equal(true, lines[lines.Length - 1].Contains("\"operation\":\"resume\""));
+                }
+            }
+        }
+
+        /// <summary>Cuts inside GetDemoPtr (sonic3k.asm:9489-9499) or the dry
+        /// Water_palette_line_2 clear before it (7890-7893) after animation
+        /// entry. Native shapes from the Knuckles run: BK2 row 243670 (IRQ PC
+        /// $75D8, return $64BA), 260351 (PC $64A6) and 302819 (PC $28718 in
+        /// AnimateTiles_DoAniPLC, return $6490), all dry. Competition mode,
+        /// another return or a wet clear or AniPLC cut must reject.</summary>
+        private static void ReviewedPostAnimationDemoPtrCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            // -1: GetDemoPtr; -2: the Water_palette_line_2 clear (BK2 row
+            // 260351, IRQ PC $64A6, dry). Negative controls: 0 another return,
+            // 1 Competition mode, 2 a wet palette-clear cut.
+            // -4: Add_To_DMA_Queue under DoAniPLC (BK2 row 330490, IRQ PC $155C,
+            // return $28734, then $6490, dry); 4 another outer return, 5 wet.
+            foreach (int broken in new[] { -1, -2, -3, -4, 0, 1, 2, 3, 4, 5 }) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    // -3: AnimateTiles_DoAniPLC (BK2 row 302819, IRQ PC $28718,
+                    // return $6490, dry); 3: the same cut wet.
+                    bool aniPlc = broken == -3 || broken == 3;
+                    bool dmaQueue = broken == -4 || broken == 4 || broken == 5;
+                    WriteLong(host, 0x8000 + 62, dmaQueue ? 0x155CU : aniPlc ? 0x28718U : broken == -2 || broken == 2 ? 0x64A6U : 0x75D8U);
+                    WriteLong(host, 0x8000 + 66, dmaQueue ? 0x28734U : broken == 0 ? 0x64DCU : aniPlc ? 0x6490U : broken == -2 || broken == 2 ? 0x4C4U : 0x64BAU);
+                    if (broken == 1) host.Ram[0xFFE9] = 1;
+                    if (dmaQueue) WriteLong(host, 0x8000 + 70, broken == 4 ? 0x64BAU : 0x6490U);
+                    if (broken == 2 || broken == 3 || broken == 5) host.Ram[0xF730] = 1;
+                    if (broken >= 0) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "after animation entry");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    host.FireExecuteCallback(0x64DC);
+                    observer.FlushFrame(1, output);
+                    observer.VerifyComplete();
+                    string[] lines = output.ToString().TrimEnd().Split('\n');
                     AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"phase\":\"initial_presentation\""));
                     AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"operation\":\"vint_0\""));
                     AssertEx.Equal(true, lines[lines.Length - 1].Contains("\"operation\":\"resume\""));
@@ -492,12 +549,14 @@ namespace OpenGGF.BizHawk.Headless.Tests
             }
         }
 
-        private enum ClockReadCase { Admitted, UnreviewedIntermediate, WetCut, ReaderNeverDispatched, NoCut }
+        private enum ClockReadCase { Admitted, AdmittedInAttributes, AttributesOtherCaller, UnreviewedIntermediate, WetCut, ReaderNeverDispatched, NoCut }
 
         /// <summary>A dry zero-routine cut inside Obj_GumballTriangleBumper's
         /// init precedes Obj_GumballMachine's V_int_run_count -> RNG_seed copy
-        /// (sonic3k.asm:127458-127466,127693-127730). The service stays in the
-        /// current initial_objects operation, which ends at the reader's dispatch.</summary>
+        /// (sonic3k.asm:127458-127466,127693-127730), either between its LEA and
+        /// JSR or inside the SetUp_ObjAttributes it calls (176992-177009). The
+        /// service stays in the current initial_objects operation, which ends at
+        /// the reader's dispatch. SetUp_ObjAttributes from another caller rejects.</summary>
         private static void DryCutBeforeInitialClockRead()
         {
             string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
@@ -515,9 +574,24 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     host.SetCpuRegister("M68K A7", 0xFFFF8000);
                     WriteLong(host, 0x8000 + 28, 92);
                     WriteLong(host, 0x8000 + 32, 0xFFFFB4EA);
-                    WriteLong(host, 0x8000 + 62, 0x60F32);
-                    WriteLong(host, 0x8000 + 66, 0x1AB04);
-                    WriteLong(host, 0x8000 + 70, 0x6484);
+                    bool inAttributes = testCase == ClockReadCase.AdmittedInAttributes
+                        || testCase == ClockReadCase.AttributesOtherCaller;
+                    if (inAttributes) {
+                        // Knuckles run BK2 row 315494: IRQ PC $84050 inside
+                        // SetUp_ObjAttributes, return $60F38, parent $1AB04.
+                        WriteLong(host, 0x8000 + 62, 0x84050);
+                        WriteLong(host, 0x8000 + 66, testCase == ClockReadCase.AttributesOtherCaller ? 0x60C60U : 0x60F38);
+                        WriteLong(host, 0x8000 + 70, 0x1AB04);
+                        WriteLong(host, 0x8000 + 74, 0x6484);
+                    } else {
+                        WriteLong(host, 0x8000 + 62, 0x60F32);
+                        WriteLong(host, 0x8000 + 66, 0x1AB04);
+                        WriteLong(host, 0x8000 + 70, 0x6484);
+                    }
+                    if (testCase == ClockReadCase.AttributesOtherCaller) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
                     if (testCase == ClockReadCase.WetCut) {
                         host.Ram[0xF730] = 1;
                         AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
@@ -552,6 +626,173 @@ namespace OpenGGF.BizHawk.Headless.Tests
                         ? "initial_placement:resume,initial_objects:resume,initial_objects:resume,initial_presentation:resume"
                         : "initial_placement:resume,initial_objects:vint_0,initial_objects:resume,initial_objects:resume,initial_presentation:resume";
                     AssertEx.Equal(expected, actual);
+                }
+            }
+        }
+
+        private enum OnScreenCase { Admitted, AdmittedWet, AdmittedDrawSprite, JsrCaller, OtherParent, WetBeforeClockReader }
+
+        /// <summary>A dry zero-routine cut inside Sprite_OnScreen_Test
+        /// (sonic3k.asm:37302-37319) that an object callback tail-jumped to.
+        /// The suffix reads neither clock nor RNG, so the service commutes to
+        /// the presentation boundary, dry or wet (HCZ2 is wet). A JSR caller
+        /// or another parent must still reject. Native shape from the Knuckles
+        /// run's HCZ2 load: BK2 row 82105, IRQ PC $1B58C, slot $B1BC, D7 103,
+        /// return $1AB04, parent $6484, Water_flag set.</summary>
+        private static void OnScreenTestTailCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (OnScreenCase testCase in Enum.GetValues(typeof(OnScreenCase))) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    WriteLong(host, 0x8000 + 28, 103);
+                    WriteLong(host, 0x8000 + 32, 0xFFFFB1BC);
+                    // Draw_Sprite shape: Knuckles run BK2 row 222028, IRQ PC $1ABCA,
+                    // slot $B4A0, D7 93, tail-jumped from its callback.
+                    WriteLong(host, 0x8000 + 62, testCase == OnScreenCase.AdmittedDrawSprite ? 0x1ABCAU : 0x1B58C);
+                    WriteLong(host, 0x8000 + 66, testCase == OnScreenCase.JsrCaller ? 0x123456U : 0x1AB04);
+                    WriteLong(host, 0x8000 + 70, testCase == OnScreenCase.OtherParent ? 0x7000U : 0x6484);
+                    if (testCase == OnScreenCase.AdmittedWet) host.Ram[0xF730] = 1;
+                    if (testCase == OnScreenCase.JsrCaller || testCase == OnScreenCase.OtherParent) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
+                    if (testCase == OnScreenCase.WetBeforeClockReader) {
+                        // A wet cut cannot take the pre-read split, so commuting
+                        // it past a later clock reader must reject.
+                        host.Ram[0xF730] = 1;
+                        WriteLong(host, 0xB65C, 0x60C56);
+                        host.FireExecuteCallback(0x608);
+                        host.SetCpuRegister("M68K A0", 0xFFFFB65C);
+                        host.SetCpuRegister("M68K A1", 0x60C56);
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    observer.VerifyComplete();
+                    var operations = new List<string>();
+                    foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(output.ToString(),
+                            "\"phase\":\"(initial_[a-z]+)\"[^}]*\"operation\":\"([a-z_0-9]+)\""))
+                        operations.Add(match.Groups[1].Value + ":" + match.Groups[2].Value);
+                    AssertEx.Equal("initial_placement:resume,initial_objects:resume,initial_presentation:vint_0,initial_presentation:resume",
+                        string.Join(",", operations));
+                }
+            }
+        }
+
+        private enum KnucklesInitCase { Admitted, AdmittedWet, RoutineNotAdvanced, OtherPlayerRoutine, InsidePositionReset }
+
+        /// <summary>A cut inside Knuckles_Init after its routine advance
+        /// (sonic3k.asm:30389-30426), whose suffix reads neither clock nor RNG.
+        /// Native shape from the Knuckles run (BK2 row 176961): IRQ PC $16500,
+        /// slot $B000, D7 109, return $1AB04, parent $6484. An unadvanced
+        /// routine, another player routine or a cut inside
+        /// Reset_Player_Position_Array (return $1655E) must reject.</summary>
+        private static void KnucklesInitTailCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (KnucklesInitCase testCase in Enum.GetValues(typeof(KnucklesInitCase))) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    WriteLong(host, 0xB000, testCase == KnucklesInitCase.OtherPlayerRoutine ? 0x10A94U : 0x16444);
+                    host.Ram[0xB005] = (byte)(testCase == KnucklesInitCase.RoutineNotAdvanced ? 0 : 2);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    WriteLong(host, 0x8000 + 28, 109);
+                    WriteLong(host, 0x8000 + 32, 0xFFFFB000);
+                    WriteLong(host, 0x8000 + 62, 0x16500);
+                    WriteLong(host, 0x8000 + 66, testCase == KnucklesInitCase.InsidePositionReset ? 0x1655EU : 0x1AB04);
+                    WriteLong(host, 0x8000 + 70, 0x6484);
+                    if (testCase == KnucklesInitCase.AdmittedWet) host.Ram[0xF730] = 1;
+                    if (testCase != KnucklesInitCase.Admitted && testCase != KnucklesInitCase.AdmittedWet) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    // Knuckles' ICZ load: the teleporter and its beam dispatch
+                    // later in the same pass. Reviewed only after a dry cut.
+                    WriteLong(host, 0xB1BC, 0x53AD4);
+                    WriteLong(host, 0xB206, 0x459B4);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB1BC);
+                    host.SetCpuRegister("M68K A1", 0x53AD4);
+                    if (testCase == KnucklesInitCase.AdmittedWet) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x1AB02);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB206);
+                    host.SetCpuRegister("M68K A1", 0x459B4);
+                    host.FireExecuteCallback(0x1AB02);
+                    // ICZ crushing column: init only (routine 0).
+                    WriteLong(host, 0xB250, 0x8A44A);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB250);
+                    host.SetCpuRegister("M68K A1", 0x8A44A);
+                    host.Ram[0xB255] = 2;
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    host.Ram[0xB255] = 0;
+                    host.FireExecuteCallback(0x1AB02);
+                    // LRZ solid moving platform init (BK2 row 404494).
+                    WriteLong(host, 0xB29A, 0x2582E);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB29A);
+                    host.SetCpuRegister("M68K A1", 0x2582E);
+                    host.FireExecuteCallback(0x1AB02);
+                    // Its later routine is not qualified.
+                    WriteLong(host, 0xB29A, 0x2588C);
+                    host.SetCpuRegister("M68K A1", 0x2588C);
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    // The rest of the LRZ pass (BK2 row 404494): spring, button, door,
+                    // orbiting spike ball and collapsing bridge inits.
+                    WriteLong(host, 0xB2E4, 0x22D06);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB2E4);
+                    host.SetCpuRegister("M68K A1", 0x22D06);
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB32E, 0x42CD6);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB32E);
+                    host.SetCpuRegister("M68K A1", 0x42CD6);
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB378, 0x4292A);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB378);
+                    host.SetCpuRegister("M68K A1", 0x4292A);
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB3C2, 0x43B3A);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB3C2);
+                    host.SetCpuRegister("M68K A1", 0x43B3A);
+                    host.FireExecuteCallback(0x1AB02);
+                    WriteLong(host, 0xB40C, 0x20630);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB40C);
+                    host.SetCpuRegister("M68K A1", 0x20630);
+                    host.FireExecuteCallback(0x1AB02);
+                    // Toxomister: only while its slot is not yet on screen.
+                    WriteLong(host, 0xB456, 0x8FD30);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB456);
+                    host.SetCpuRegister("M68K A1", 0x8FD30);
+                    host.Ram[0xB45A] = 0x84;
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    host.Ram[0xB45A] = 0x04;
+                    host.FireExecuteCallback(0x1AB02);
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    observer.VerifyComplete();
+                    var operations = new List<string>();
+                    foreach (System.Text.RegularExpressions.Match match in System.Text.RegularExpressions.Regex.Matches(output.ToString(),
+                            "\"phase\":\"(initial_[a-z]+)\"[^}]*\"operation\":\"([a-z_0-9]+)\""))
+                        operations.Add(match.Groups[1].Value + ":" + match.Groups[2].Value);
+                    AssertEx.Equal("initial_placement:resume,initial_objects:resume,initial_presentation:vint_0,initial_presentation:resume",
+                        string.Join(",", operations));
                 }
             }
         }
