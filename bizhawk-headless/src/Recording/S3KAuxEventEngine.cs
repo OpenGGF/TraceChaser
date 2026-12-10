@@ -913,19 +913,44 @@ namespace OpenGGF.BizHawk.Headless
         }
 
         /// <summary>
-        /// write_interact_state_per_frame: sonic always, tails only when
-        /// the sidekick slot is occupied.
+        /// write_interact_state_per_frame: Player 1 always, tails only when
+        /// the sidekick slot is occupied. Player 1's label names the
+        /// character the ROM placed in that slot (see
+        /// <see cref="Player1Character"/>).
         /// </summary>
         private static void EmitInteractStates(
             List<string> lines, int traceFrame, int vfc,
             bool sidekickPresent, IGpgxHost host)
         {
             lines.Add(FormatInteractState(
-                traceFrame, vfc, "sonic", S3KRam.PlayerBase, host));
+                traceFrame, vfc, Player1Character(host), S3KRam.PlayerBase,
+                host));
             if (sidekickPresent)
             {
                 lines.Add(FormatInteractState(
                     traceFrame, vfc, "tails", S3KRam.SidekickBase, host));
+            }
+        }
+
+        /// <summary>
+        /// The character in Player_1, from Player_mode (0 = Sonic and Tails,
+        /// 1 = Sonic alone, 2 = Tails alone, 3 = Knuckles alone;
+        /// sonic3k.constants.asm:914). SpawnLevelMainSprites places
+        /// Obj_Sonic for modes 0 and 1, Obj_Tails for mode 2 and
+        /// Obj_Knuckles otherwise (loc_6AB8..loc_6B64,
+        /// sonic3k.asm:8389-8426).
+        /// </summary>
+        internal static string Player1Character(IGpgxHost host)
+        {
+            switch (S3KRam.U16(host, S3KRam.PlayerMode))
+            {
+                case 0:
+                case 1:
+                    return "sonic";
+                case 2:
+                    return "tails";
+                default:
+                    return "knuckles";
             }
         }
 

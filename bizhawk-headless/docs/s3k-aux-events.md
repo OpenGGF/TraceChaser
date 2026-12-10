@@ -290,10 +290,14 @@ included by the loop.
 
 ### 3.10 `interact_state` — poll, always, one per player
 
-Sonic event always; Tails event only when `sidekick.present`:
+Player 1 event always; Tails event only when `sidekick.present`. Player 1's
+`character` names the object `SpawnLevelMainSprites` placed in `Player_1`,
+from `Player_mode` (`$FF08`; sonic3k.asm:8389-8426): `sonic` for modes 0
+and 1, `tails` for mode 2 and `knuckles` for mode 3. Recordings made before
+this rule label Player 1 `sonic` in every mode.
 
 ```
-{"frame":%d,"vfc":%d,"event":"interact_state","character":"sonic","interact":"0x%04X","interact_slot":%d,"status":"0x%02X","status_secondary":"0x%02X","object_control":"0x%02X"}
+{"frame":%d,"vfc":%d,"event":"interact_state","character":"sonic|tails|knuckles","interact":"0x%04X","interact_slot":%d,"status":"0x%02X","status_secondary":"0x%02X","object_control":"0x%02X"}
 {"frame":%d,"vfc":%d,"event":"interact_state","character":"tails","interact":"0x%04X","interact_slot":%d,"status":"0x%02X","status_secondary":"0x%02X","object_control":"0x%02X"}
 ```
 

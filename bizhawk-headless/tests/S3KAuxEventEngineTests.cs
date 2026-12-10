@@ -142,7 +142,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "S3K aux: object_state matches the CNZ literal and honors both proximity arms",
                 ObjectStateProximity));
             tests.Add(new TestMain.TestCase(
-                "S3K aux: interact_state emits sonic always and tails only when present",
+                "S3K aux: interact_state labels Player 1 by Player_mode and emits tails only when present",
                 InteractStates));
             tests.Add(new TestMain.TestCase(
                 "S3K aux: sidekick_interact_object matches the CNZ frame-0 literal",
@@ -671,6 +671,21 @@ namespace OpenGGF.BizHawk.Headless.Tests
             IList<string> absent = engine.ProcessFrame(1, host);
             AssertEx.Equal(1, Of(absent, "interact_state").Count);
             AssertEx.Equal(0, Of(absent, "sidekick_interact_object").Count);
+
+            // Player 1's label follows Player_mode, not the slot: a solo
+            // Tails or Knuckles run must not be labelled "sonic".
+            string[] expected = { "sonic", "sonic", "tails", "knuckles" };
+            for (int mode = 0; mode < expected.Length; mode++)
+            {
+                host.SetU16(0xFF08, (ushort)mode);
+                List<string> solo = Of(engine.ProcessFrame(2 + mode, host),
+                    "interact_state");
+                AssertEx.Equal(1, solo.Count);
+                const string Key = "\"character\":\"";
+                int start = solo[0].IndexOf(Key) + Key.Length;
+                AssertEx.Equal(expected[mode],
+                    solo[0].Substring(start, solo[0].IndexOf('"', start) - start));
+            }
         }
 
         private static void SidekickInteractObject()
