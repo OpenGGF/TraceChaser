@@ -279,6 +279,7 @@ namespace OpenGGF.BizHawk.Headless
                 : new S3kInitializationTimingObserver(host, rom,
                     S3kInitializationTimingObserver.CreateFingerprintResolver(host, rom),
                     () => representedRunStarted))
+            using (var partialPass = S3kPartialObjectPassObserver.TryOpen(host, rom))
             using (IDisposable directSubmissionObserver =
                 host.RegisterExecuteCallback(
                     HardwareTimingEventEngine.ModuleChildSubmissionPc,
@@ -287,6 +288,7 @@ namespace OpenGGF.BizHawk.Headless
                 movie.OpenFrameStream().GetEnumerator())
             {
                 state.AttachInitializationReadiness(initialization, initializationHardwareTiming);
+                state.PartialPass = partialPass;
                 Bk2Frame next = frames.MoveNext() ? frames.Current : null;
                 Bk2Frame lastApplied = null;
                 // BK2 row i lives at appliedRows[i]. Rows are applied in
@@ -494,6 +496,8 @@ namespace OpenGGF.BizHawk.Headless
             // prev_* state. Null for a special-stage segment, which has no
             // profile aux engine but may still emit physical queue state.
             private S3KAuxEventEngine auxEngine;
+            private bool hasPartialObjectPass;
+            internal S3kPartialObjectPassObserver PartialPass { get; set; }
 
             internal CaptureState(
                 IGpgxHost host,
@@ -555,6 +559,8 @@ namespace OpenGGF.BizHawk.Headless
             internal void OpenSegment(S3KSegmentArm opened)
             {
                 arm = opened;
+                hasPartialObjectPass = false;
+                PartialPass?.BeginSegment();
                 S3KSegmentStreams streams = sink.BeginSegment(opened);
                 physics = streams.PhysicsCsv;
                 aux = streams.AuxStateJsonl;
@@ -589,6 +595,18 @@ namespace OpenGGF.BizHawk.Headless
                 foreach (string line in auxEngine.ProcessFrame(rowIndex, host))
                 {
                     WriteLine(aux, line);
+                }
+                if (arm.BonusStageType == null)
+                {
+                    string moduleHold = null;
+                    string observation = PartialPass?.ObserveLevelRow(rowIndex, out moduleHold);
+                    if (moduleHold != null)
+                        WriteLine(hardwareTiming, moduleHold);
+                    if (observation != null)
+                    {
+                        WriteLine(aux, observation);
+                        hasPartialObjectPass = true;
+                    }
                 }
                 hardwareTimingEngine.ObserveFrameEnd(
                     rowIndex, host, hardwareTiming);
@@ -748,7 +766,8 @@ namespace OpenGGF.BizHawk.Headless
                         recordingDate,
                         runId,
                         playerMode,
-                        loadQueueState);
+                        loadQueueState,
+                        hasPartialObjectPass);
                 var entry = new RunManifestSegment(
                     segment.Dir,
                     segment.Kind,

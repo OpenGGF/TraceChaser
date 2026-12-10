@@ -49,6 +49,7 @@
     <Compile Include="tests/S1DynamicArtObserverTests.cs" />
     <Compile Include="tests/S1PlcHardwareTimingObserverTests.cs" />
     <Compile Include="tests/S1InitializationTimingObserverTests.cs" />
+    <Compile Include="tests/S2LevelLoadInitializationTimingObserverTests.cs" />
     <Compile Include="tests/S2DynamicArtObserverTests.cs" />
     <Compile Include="tests/GpgxHostTests.cs" />
     <Compile Include="tests/GpgxAudioObserverSourceLockTests.cs" />
@@ -106,6 +107,7 @@
     <Compile Include="tests/S3KAuxEventEngineTests.cs" />
     <Compile Include="tests/HardwareTimingEventEngineTests.cs" />
     <Compile Include="tests/S3kExactKosMeasurementObserverTests.cs" />
+    <Compile Include="tests/S3kPartialObjectPassObserverTests.cs" />
     <Compile Include="tests/InitializationTimingEventEngineTests.cs" />
     <Compile Include="tests/S3KCompleteRunProfileTests.cs" />
     <Compile Include="tests/LevelEntryPlacementTests.cs" />

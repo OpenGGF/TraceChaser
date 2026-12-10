@@ -18,6 +18,22 @@ Native publication authority and review requirements are defined by the
 The detailed material below is retained solely to explain how the native
 segmentation model and frozen predecessor bytes were derived.
 
+### Partial object passes
+
+Native complete-run level segments can carry the V5 auxiliary capability
+`partial_object_pass`. On the following physical row, the event records that
+row's `frame`, its preceding `partial_frame`, and the zero-routine VInt's
+saved `vint_return_pc` as a decimal ROM address. The observer requires a
+`Process_Sprites` dispatch already in progress, an interrupt return in
+the audited `sub_246DA` scaler block, and a return to `LevelLoop` before
+the next sample. The same segment must contain both samples, with the
+level counter held and the lag counter advanced once.
+
+Physics, input, and hardware timing outputs retain both physical rows in
+their original order. The event lets the consumer compare the complete
+gameplay sample while keeping the raw partial row for timing. The recorder
+advertises the capability only on a segment containing observations.
+
 # Pre-v5 historical evidence
 
 Everything below this heading is predecessor research. Any use of “current”,
@@ -1290,3 +1306,15 @@ complete-run and run mode" section for the verified capture commands and
 measured cost. This closes the S3K complete-run migration: every Lua
 recorder in the fleet (S1, S2, S3K standard, S3K complete-run) now has a
 byte-parity-gated native port.
+
+### Ordinary level-loop module step after a held interrupt
+
+The complete-run observer also uses the zero-routine interrupt's
+`vint_return_pc` to classify an ordinary level-loop module step. It
+brackets the real loop body after `Wait_VSync` and before
+`Process_Kos_Module_Queue`, checks that the routine returns on the
+held-counter row, and writes the separate `s3k_level_loop_module_hold`
+structural timing record. The two audited cuts are `loc_1AB04`
+(`sonic3k.asm:36024-36034`) and `loc_5502C`
+(`sonic3k.asm:112726-112748`). A return after the module call cannot
+mark a hold. No object or queue state is written into this timing event.

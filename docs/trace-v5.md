@@ -39,11 +39,30 @@ not normalize by guessing from appearance.
 Auxiliary JSONL is comparison data. When a consumer requires frame-keyed
 events, validate with `--require-frame-keyed-auxiliary`.
 
+S3K complete-run level segments that observe a partial object pass advertise
+`partial_object_pass` in `aux_schema_extras`. The auxiliary event uses
+integer `frame`, `partial_frame`, and `vint_return_pc` fields. It pairs the
+immediately preceding partial row with the completed sample of the same
+level iteration. The next row advances V-int and lag once and holds the level
+clock. The recorder verifies routine zero, a saved return PC in the audited
+sprite scaler, and completion of the interrupted loop. The consumer uses the
+completed gameplay sample for comparison and retains both raw rows for timing.
+See [S3K complete-run behavior](../bizhawk-headless/docs/s3k-complete-run-behavior.md).
+
 Hardware timing records scheduling outcomes only. The supported work kinds are
 Kosinski module queue, direct Kosinski decompression queue, and the S1 Nemesis
 PLC queue at their allowed service boundaries. Frame bounds, monotonic order,
 contiguous ordinals, and `sha256:` submission fingerprints are mandatory.
 Timing never supplies gameplay values or creates work.
+
+Full named stock S2 REV01 runs may opt into the existing run-root
+`initialization_timing.jsonl.gz`. The recorder emits `load_phase_timing` for
+the prepared `display_clear` phase only, starting with the masked ClearScreen
+and LoadTitleCard prefix and resuming at Level's DMA reset. Raw movie rows use
+the same physical coordinate as the manifest, including its gaps. A native
+zero-routine entry is recorded as `vint_0`. The observer emits only matching
+phase identity and ordered hold/service/resume observations. The initial
+bootstrap is excluded.
 
 Sonic CD stage traces may carry `vint_service_timing.jsonl`: one
 `{"event":"vint_not_serviced","raw_frame":N}` per trace row whose VBlank
@@ -86,3 +105,15 @@ python3 traces/validate_v5_conformance.py contracts/v5
 To prove reproducibility, generate into a new external directory and compare
 the resulting tree byte-for-byte with `contracts/v5`; never regenerate over the
 committed authority.
+
+### S3K ordinary module-step hold
+
+An S3K level member in the `complete_run` profile may contain a
+`s3k_level_loop_module_hold` event in its hardware timing stream.
+It contains `event`, the held physical `raw_frame`, and the
+`vint_return_pc` shared with the native partial-pass observer.
+The audited returns are `$1AB04` in the object scan and `$5502C`
+in the screen-event palette scan. The two contiguous rows hold
+the gameplay clock and advance VInt and lag once. The preceding
+row starts the represented ordinary level iteration. An event comes
+before any readiness edges on its row and does not name a job.

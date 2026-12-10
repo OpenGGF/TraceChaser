@@ -150,7 +150,8 @@ namespace OpenGGF.BizHawk.Headless
             string recordingDate,
             string runId,
             int playerMode,
-            bool loadQueueState = false)
+            bool loadQueueState = false,
+            bool partialObjectPass = false)
         {
             if (arm == null)
             {
@@ -208,6 +209,10 @@ namespace OpenGGF.BizHawk.Headless
             if (loadQueueState)
             {
                 json.Append(", \"load_queue_state_per_frame\"");
+            }
+            if (partialObjectPass)
+            {
+                json.Append(", \"partial_object_pass\"");
             }
             json.Append("],\n");
             if (arm.BonusStageType != null)
