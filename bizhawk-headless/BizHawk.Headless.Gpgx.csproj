@@ -165,6 +165,7 @@
     <Compile Include="src/Recording/InitializationTimingEventEngine.cs" />
     <Compile Include="src/Recording/InitializationHardwareTimingWriter.cs" />
     <Compile Include="src/Recording/InitializationTimingFingerprint.cs" />
+    <Compile Include="src/Recording/Kis2InitializationTimingObserver.cs" />
     <Compile Include="src/Recording/S3kInitializationTimingObserver.cs" />
     <Compile Include="src/Recording/LazyOpenTextWriter.cs" />
     <Compile Include="src/Recording/DynamicArtRomProfile.cs" />

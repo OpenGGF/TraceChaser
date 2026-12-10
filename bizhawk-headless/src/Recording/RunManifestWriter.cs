@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
 
 namespace OpenGGF.BizHawk.Headless
@@ -205,6 +206,22 @@ namespace OpenGGF.BizHawk.Headless
         /// stores run LENGTHS, never a movie frame index.</para>
         /// </summary>
         public IList<int> GapAdmissionRuns { get; set; }
+
+        /// <summary>
+        /// <para>Optional companion to <see cref="GapAdmissionRuns"/> over the
+        /// same movie rows: whether the frame's V-blank interrupt reached the
+        /// handler's run counter at all, run-length encoded and alternating from
+        /// serviced (even index) to unserviced (odd index). S3K's
+        /// <c>VInt</c> increments <c>V_int_run_count</c> on every completed
+        /// dispatch, lag included (sonic3k.asm:532-561); a row on
+        /// which it did not advance had its interrupt masked for the whole
+        /// V-blank, as around <c>j_LevelSetup</c> in
+        /// <c>SpecialStage_Results</c> (sonic3k.asm:63224-63226).</para>
+        ///
+        /// <para>One bit per physical frame, only counts. It carries no
+        /// counter value, position, speed or object state.</para>
+        /// </summary>
+        public IList<int> GapUnservicedVintRuns { get; set; }
     }
 
     /// <summary>
@@ -397,6 +414,21 @@ namespace OpenGGF.BizHawk.Headless
                     }
                     json.Append(']');
                 }
+                if (tx.GapUnservicedVintRuns != null)
+                {
+                    json.Append(", \"gap_unserviced_vint_runs\": [");
+                    for (int runIndex = 0;
+                        runIndex < tx.GapUnservicedVintRuns.Count;
+                        runIndex++)
+                    {
+                        if (runIndex != 0)
+                        {
+                            json.Append(',');
+                        }
+                        json.Append(Dec(tx.GapUnservicedVintRuns[runIndex]));
+                    }
+                    json.Append(']');
+                }
                 json.Append('}');
                 if (index < transitions.Count - 1)
                 {
@@ -533,6 +565,37 @@ namespace OpenGGF.BizHawk.Headless
                     continue;
                 }
                 tx.GapAdmissionRuns = Encode(physicalLag, start, end);
+            }
+        }
+
+        /// <summary>
+        /// Attaches the unserviced-V-int companion over exactly the span the
+        /// admission census covers. A row without a V-int is necessarily
+        /// unadmitted; any other combination is rejected rather than encoded.
+        /// </summary>
+        public static void AttachUnservicedVint(
+            IList<RunManifestTransition> transitions,
+            IList<RunManifestSegment> segments,
+            IList<bool> physicalLag,
+            IList<bool> physicalVintUnserviced)
+        {
+            if (physicalVintUnserviced == null
+                || physicalVintUnserviced.Count != physicalLag.Count)
+                throw new ArgumentException("V-int census must cover every physical row");
+            foreach (RunManifestTransition tx in transitions)
+            {
+                if (tx.GapAdmissionRuns == null) continue;
+                RunManifestSegment from = segments[tx.FromSegment];
+                RunManifestSegment to = segments[tx.ToSegment];
+                int start = from.Bk2FrameOffset + from.TraceFrameCount;
+                int end = to.Bk2FrameOffset;
+                for (int row = start; row < end; row++)
+                {
+                    if (physicalVintUnserviced[row] && !physicalLag[row])
+                        throw new InvalidDataException(
+                            "movie row " + row + " admitted the main loop without a V-int");
+                }
+                tx.GapUnservicedVintRuns = Encode(physicalVintUnserviced, start, end);
             }
         }
 

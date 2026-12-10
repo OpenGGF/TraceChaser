@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- Admit an S3K initial-object V-int, wet or dry, inside a tail-jumped
+  `Sprite_OnScreen_Test` or `Draw_Sprite`, which read neither clock nor RNG. A JSR caller or
+  another parent still rejects, and a wet cut cannot pass a later clock read.
+  Rejections now report the saved return and parent addresses. Also admit a
+  cut inside `Knuckles_Init` after its routine advance, and qualify the ICZ
+  teleporter, its beam, the ICZ crushing column's init and, in LRZ, the
+  solid moving platform, spring, button, door, orbiting spike ball and
+  collapsing bridge inits, and the Toxomister init while off screen, as
+  later callbacks after a dry cut. Widen the post-animation cut to all of the tail-called
+  `Load_PLC_Raw`, wet or dry, and, outside Competition mode, to the
+  `GetDemoPtr` call before it, the dry `Water_palette_line_2` clear and a dry
+  cut in the tail-jumped `AnimateTiles_DoAniPLC` or its `Add_To_DMA_Queue`
+  call. Admit a dry initial-object cut inside the Gumball triangle bumper's
+  `SetUp_ObjAttributes` call.
+
+- Record S3K `ring_consumed` aux events: each Level-mode row names the
+  `Ring_status_table` index, layout x/y and touch (`$604`) or attract (`-1`)
+  kind of every ring newly taken. The first polled row of each engine or
+  segment is a baseline and reports nothing.
+- Split the S3K initial object pass at the first object that reads
+  `V_int_run_count` or the RNG, admitting a dry routine-zero V-int cut only
+  across reviewed clock-free callbacks.
+
+- Record whether each S3K run-gap row serviced its V-int, as the
+  `gap_unserviced_vint_runs` companion to the admission census. Super
+  Emerald results setup masks two rows around `j_LevelSetup`.
+
 - Continue a USA Sonic CD `--scd-run` movie through a natural Metallic
   Madness act 3 ending into the returning title. Record ENDING.MMD at Start,
   the selected ending stream at its first whole bank and TITLEM at its first

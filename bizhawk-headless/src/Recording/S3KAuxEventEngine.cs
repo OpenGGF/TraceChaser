@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Text;
 
 namespace OpenGGF.BizHawk.Headless
@@ -102,6 +103,10 @@ namespace OpenGGF.BizHawk.Headless
 
         private readonly S3KTraceProfile profile;
         private readonly bool emitsGamePausedState;
+        // ring_consumed: the cartridge image for the ring layout entry, and the
+        // previous row's Ring_status_table words (null until the first poll).
+        private readonly byte[] rom;
+        private ushort[] previousRingStatus;
 
         // P1 previous-state latches (Lua prev_status / prev_routine /
         // prev_ctrl_lock, all starting 0).
@@ -140,8 +145,11 @@ namespace OpenGGF.BizHawk.Headless
         /// constructor existed to pin (runs/s3-knux-multibonus-ss) were
         /// themselves regenerated on 0xFE04 in commit 63eccd290.
         /// </summary>
-        public S3KAuxEventEngine(S3KTraceProfile profile)
+        /// <remarks>With <paramref name="rom"/>, the engine also emits
+        /// ring_consumed, which needs the cartridge ring layout.</remarks>
+        public S3KAuxEventEngine(S3KTraceProfile profile, byte[] rom = null)
         {
+            this.rom = rom;
             this.profile = profile;
             this.emitsGamePausedState =
                 profile == S3KTraceProfile.CompleteRun;
@@ -279,7 +287,59 @@ namespace OpenGGF.BizHawk.Headless
             EmitTerrainWallSensor(lines, traceFrame, vfc, host);
             EmitCollisionResponseListEndOfFrame(lines, traceFrame, vfc, host);
             ScanObjects(lines, traceFrame, vfc, p1X, p1Y, host);
+            EmitRingConsumed(lines, traceFrame, vfc, host);
             return lines;
+        }
+
+        /// <summary>
+        /// ring_consumed: one event per layout ring taken this row, in table
+        /// order. Test_Ring_Collisions takes a ring with exactly one of two
+        /// writes to its Ring_status_table word: $0604 on touch (loc_EAC6,
+        /// sonic3k.asm:18549) or -1 on a Lightning Shield attract
+        /// (Test_Ring_Collisions_AttractRing, 18588). A word that was zero on
+        /// the previous row and is non-zero now is one consumption; -1 marks
+        /// the attract. Entry i pairs with the layout ring at
+        /// Ring_start_addr_ROM - 2 * (Ring_start_addr_RAM - Ring_status_table)
+        /// + 4i (Load_Rings, 18268-18290), whose words are x then y.
+        /// The glowing-spheres stage (zone $14) uses Ring_status_table_2 and
+        /// is not covered. The first polled row of an engine is a baseline
+        /// and emits nothing. Comparison and reconstruction input only.
+        /// </summary>
+        private void EmitRingConsumed(IList<string> lines, int traceFrame, int vfc, IGpgxHost host)
+        {
+            if (rom == null) return;
+            bool level = (S3KRam.U8(host, S3KRam.GameMode) & 0x0F) == 0x0C
+                && S3KRam.U8(host, S3KRam.Zone) != 0x14
+                && S3KRam.U8(host, S3KRam.RingsManagerRoutine) != 0;
+            if (!level)
+            {
+                previousRingStatus = null;
+                return;
+            }
+            int count = S3KRam.RingStatusTableSize / 2;
+            var current = new ushort[count];
+            for (int i = 0; i < count; i++)
+                current[i] = (ushort)S3KRam.U16(host, S3KRam.RingStatusTable + i * 2);
+            ushort[] previous = previousRingStatus;
+            previousRingStatus = current;
+            if (previous == null) return;
+            long layout = (S3KRam.U32(host, S3KRam.RingStartAddrRom) & 0xFFFFFF)
+                - 2L * (S3KRam.U16(host, S3KRam.RingStartAddrRam) - S3KRam.RingStatusTable);
+            for (int i = 0; i < count; i++)
+            {
+                if (previous[i] != 0 || current[i] == 0) continue;
+                long entry = layout + 4L * i;
+                if (entry < 0 || entry + 4 > rom.Length)
+                    throw new InvalidDataException("ring_consumed layout entry outside the ROM at frame " + traceFrame);
+                int x = (rom[entry] << 8) | rom[entry + 1];
+                int y = (rom[entry + 2] << 8) | rom[entry + 3];
+                lines.Add("{\"frame\":" + traceFrame.ToString(CultureInfo.InvariantCulture)
+                    + ",\"vfc\":" + vfc.ToString(CultureInfo.InvariantCulture)
+                    + ",\"event\":\"ring_consumed\",\"index\":" + i.ToString(CultureInfo.InvariantCulture)
+                    + ",\"x\":\"0x" + x.ToString("X4", CultureInfo.InvariantCulture)
+                    + "\",\"y\":\"0x" + y.ToString("X4", CultureInfo.InvariantCulture)
+                    + "\",\"kind\":\"" + (current[i] == 0xFFFF ? "attract" : "touch") + "\"}");
+            }
         }
 
         /// <summary>

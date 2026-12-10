@@ -152,13 +152,14 @@ namespace OpenGGF.BizHawk.Headless
         /// </summary>
         public static S2RunCaptureResult CaptureKis2(
             Bk2Movie movie, IGpgxHost host, string runId, string sourceBk2,
-            string recordingDate, IRunSegmentSink segmentSink, byte[] rom)
+            string recordingDate, IRunSegmentSink segmentSink, byte[] rom,
+            TextWriter initializationTimingOutput = null)
         {
             string sha1 = RomIdentity.ComputeSha1(rom);
             if (sha1 != RomIdentity.Kis2LockOnSha1)
                 throw new ArgumentException("KiS2 run capture requires the verified lock-on ROM.");
             return CaptureCore(movie, host, runId, sourceBk2, recordingDate,
-                0, segmentSink, rom, S2TraceIdentity.Kis2(sha1, true));
+                0, segmentSink, rom, S2TraceIdentity.Kis2(sha1, true), initializationTimingOutput);
         }
 
         private static S2RunCaptureResult CaptureCore(
@@ -169,7 +170,8 @@ namespace OpenGGF.BizHawk.Headless
             string recordingDate,
             int effectiveMovieLength,
             IRunSegmentSink segmentSink,
-            byte[] loadQueueRom, S2TraceIdentity identity, TextWriter initializationTiming = null)
+            byte[] loadQueueRom, S2TraceIdentity identity,
+            TextWriter initializationTimingOutput = null)
         {
             if (movie == null)
             {
@@ -218,9 +220,16 @@ namespace OpenGGF.BizHawk.Headless
                 loadQueueRom,
                 dynamicArt, identity);
 
+            // Level-load initialization timing (KiS2 only): every physical row
+            // is flushed so the stream's raw frames are movie rows.
+            Kis2InitializationTimingObserver initializationTiming = null;
             try
             {
-                using (var initialization = initializationTiming == null ? null
+                bool kis2Timing = initializationTimingOutput != null
+                    && identity.RomChecksum == RomIdentity.Kis2LockOnSha1;
+                if (kis2Timing)
+                    initializationTiming = new Kis2InitializationTimingObserver(host, loadQueueRom);
+                using (var initialization = initializationTimingOutput == null || kis2Timing ? null
                     : new S2LevelLoadInitializationTimingObserver(host, loadQueueRom,
                         () => state.HasRepresentedLevel))
                 using (IEnumerator<Bk2Frame> frames =
@@ -248,9 +257,11 @@ namespace OpenGGF.BizHawk.Headless
                             "GPGX CompletedFrame is " + host.CompletedFrame
                             + "; expected " + rowsConsumed + ".");
                     }
+                    if (initializationTiming != null)
+                        initializationTiming.FlushFrame(rowsConsumed - 1, initializationTimingOutput);
                     int frameNow = rowsConsumed;
                     if (initialization != null)
-                        initialization.FlushFrame(rowsConsumed - 1, initializationTiming);
+                        initialization.FlushFrame(rowsConsumed - 1, initializationTimingOutput);
 
                     // Precondition 1 of the contract's S1/S2 lag-frame
                     // coverage audit: raw capture includes every physical
@@ -357,9 +368,13 @@ namespace OpenGGF.BizHawk.Headless
                 }
                 if (initialization != null) initialization.VerifyComplete();
                 }
+                if (initializationTiming != null)
+                    initializationTiming.VerifyComplete();
             }
             finally
             {
+                if (initializationTiming != null)
+                    initializationTiming.Dispose();
                 if (dynamicArt != null)
                 {
                     dynamicArt.Dispose();

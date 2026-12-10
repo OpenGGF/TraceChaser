@@ -107,6 +107,13 @@ and special-stage entry frames the segmenter records in no segment), run-length
 encoded and alternating from non-lag. Plain level-to-level boundaries have no
 transition record and therefore no census.
 
+The S3K recorder adds `gap_unserviced_vint_runs` over the same rows: whether
+`V_int_run_count` advanced across the frame, run-length encoded and
+alternating from serviced. A row with no V-int had its interrupt masked for the
+whole V-blank, as around `j_LevelSetup` in `SpecialStage_Results`
+(sonic3k.asm:63224-63226). Such a row is always unadmitted; the recorder fails
+rather than encode an admitted row without a V-int. The field holds counts only.
+
 ```bash
 "$TRACECHASER_ROOT/bizhawk-headless/run.sh" \
   --tracechaser-root "$TRACECHASER_ROOT" \

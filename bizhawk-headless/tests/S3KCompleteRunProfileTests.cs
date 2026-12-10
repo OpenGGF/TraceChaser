@@ -615,15 +615,19 @@ namespace OpenGGF.BizHawk.Headless.Tests
             // runs/s3-knux-multibonus-ss captures were themselves
             // regenerated on 0xFE04 (commit 63eccd290), so nothing needs a
             // second address. The engine therefore exposes ONE constructor
-            // and reads S3KRam.LevelFrameCounter unconditionally.
+            // and reads S3KRam.LevelFrameCounter unconditionally. Its only
+            // other parameter is the optional cartridge image ring_consumed
+            // reads the ring layout from; no address parameter exists.
             AssertEx.Equal(0xFE04, S3KRam.LevelFrameCounter);
             AssertEx.Equal(
                 1,
                 typeof(S3KAuxEventEngine).GetConstructors().Length);
-            AssertEx.Equal(
-                1,
-                typeof(S3KAuxEventEngine)
-                    .GetConstructors()[0].GetParameters().Length);
+            var parameters = typeof(S3KAuxEventEngine)
+                .GetConstructors()[0].GetParameters();
+            AssertEx.Equal(2, parameters.Length);
+            AssertEx.Equal(typeof(S3KTraceProfile), parameters[0].ParameterType);
+            AssertEx.Equal(typeof(byte[]), parameters[1].ParameterType);
+            AssertEx.Equal(true, parameters[1].IsOptional);
             AssertEx.Equal(
                 null,
                 typeof(S3KAuxEventEngine).GetMethod(

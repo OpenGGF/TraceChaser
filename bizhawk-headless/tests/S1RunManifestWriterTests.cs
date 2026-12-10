@@ -16,6 +16,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
         public static void Register(ICollection<TestMain.TestCase> tests)
         {
             tests.Add(new TestMain.TestCase("S1RunManifestWriter exports observed terminal lag census", TerminalCensus));
+            tests.Add(new TestMain.TestCase("GapAdmissionCensus exports the unserviced V-int companion", UnservicedVintCensus));
             tests.Add(new TestMain.TestCase(
                 "S1RunManifestWriter emits current strict v5 fields",
                 EmitsStrictV5ManifestEnvelope));
@@ -43,6 +44,34 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 new List<RunManifestSegment>(), new List<RunManifestTransition>(), null, runs);
             AssertEx.Equal(true, json.Contains("\"terminal_admission_runs\": [1,2,1]"));
             AssertEx.Throws<System.ArgumentOutOfRangeException>(() => GapAdmissionCensus.Encode(physicalLag, 1, 6), "invalid admission census range");
+        }
+
+        private static void UnservicedVintCensus()
+        {
+            var segments = new List<RunManifestSegment>
+            {
+                new RunManifestSegment("a", "level", "complete_run", 0, 2, 0, 1, null),
+                new RunManifestSegment("b", "level", "complete_run", 8, 2, 0, 2, null)
+            };
+            var exit = new RunManifestTransition(0, 1, "stage_exit", 8);
+            var transitions = new List<RunManifestTransition> { exit };
+            var lag = new List<bool> { false, false, false, true, true, true, true, false, false, false };
+            var unserviced = new List<bool> { false, false, false, false, true, true, false, false, false, false };
+            GapAdmissionCensus.Attach(segments, transitions, lag);
+            GapAdmissionCensus.AttachUnservicedVint(transitions, segments, lag, unserviced);
+            AssertEx.Equal("1,4,1", string.Join(",", exit.GapAdmissionRuns));
+            AssertEx.Equal("2,2,2", string.Join(",", exit.GapUnservicedVintRuns));
+            string json = S1RunManifestWriter.Format("run", "movie.bk2", "level", segments, transitions);
+            AssertEx.Equal(true, json.Contains("\"gap_admission_runs\": [1,4,1], \"gap_unserviced_vint_runs\": [2,2,2]"));
+
+            // A main-loop row cannot have missed its V-int.
+            var admittedWithoutVint = new List<bool> { false, false, true, false, false, false, false, false, false, false };
+            AssertEx.Throws<InvalidDataException>(
+                () => GapAdmissionCensus.AttachUnservicedVint(transitions, segments, lag, admittedWithoutVint),
+                "movie row 2 admitted the main loop without a V-int");
+            AssertEx.Throws<System.ArgumentException>(
+                () => GapAdmissionCensus.AttachUnservicedVint(transitions, segments, lag, new List<bool>()),
+                "V-int census must cover every physical row");
         }
 
         private static void EmitsStrictV5ManifestEnvelope()

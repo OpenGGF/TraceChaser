@@ -14,6 +14,31 @@ Current event behavior is resolved against the ROM/disassembly and native
 tests. The byte-level catalogue below is retained as predecessor derivation
 evidence, not as a compatibility surface.
 
+### `ring_consumed` (native, `ring_consumed_per_frame`)
+
+```
+{"frame":%d,"vfc":%d,"event":"ring_consumed","index":%d,"x":"0x%04X","y":"0x%04X","kind":"touch|attract"}
+```
+
+One line for each layout ring taken on the row, in `Ring_status_table`
+order, after `scan_objects`. `Test_Ring_Collisions` takes a ring by writing
+its status word once: `$0604` on touch (`loc_EAC6`, sonic3k.asm:18549), or
+`-1` on a Lightning Shield attract (`Test_Ring_Collisions_AttractRing`,
+18588). A word that was zero on the previous row and is non-zero now counts
+as one consumption, and `-1` marks `attract`. Later sparkle writes are not
+new consumptions. A clearing load (`sub_EB1A`, 18599-18608) lets a ring be
+taken again. `index` is the status-table word index. `x` and `y` are the
+layout entry `Load_Rings` pairs with it (18268-18290):
+`Ring_start_addr_ROM - 2 * (Ring_start_addr_RAM - $E700) + 4 * index`.
+
+The family is emitted only in Level game modes with the rings manager
+running. Zone `$14` (glowing spheres) is not covered, because it uses
+`Ring_status_table_2`. The first polled row of each engine, and so of each
+complete-run segment, is a baseline and emits nothing. The event is
+comparison and reconstruction input only. Under the 2026-12-01 carried-state
+ruling, standalone entry may rebuild the kept table from it by walking back
+to the last clearing load. Replay never hydrates gameplay from it mid-run.
+
 # Pre-v5 historical evidence
 
 Everything below this heading describes predecessor Lua output and frozen

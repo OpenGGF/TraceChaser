@@ -1398,9 +1398,9 @@ namespace BizHawk.Headless.Gpgx
                     romSha1 = RomIdentity.ValidateSonic1Rev01(romBytes);
                 }
                 if (options.InitializationTiming && (options.Mode != CaptureMode.Trace
-                        || (traceGame != "s1" && traceGame != "s3k" && traceGame != "s2")
+                        || (traceGame != "s1" && traceGame != "s3k" && traceGame != "s2" && traceGame != "kis2")
                         || (traceGame == "s2" && (options.RunId == null || options.EffectiveMovieLength != 0))))
-                    throw new ArgumentException("--initialization-timing requires an S1 or S3K complete run, or a full named stock S2 run");
+                    throw new ArgumentException("--initialization-timing requires an S1, KiS2 or S3K complete run, or a full named stock S2 run");
                 Bk2Movie movie = null;
                 if (options.MoviePath != null)
                 {
@@ -3206,7 +3206,8 @@ namespace BizHawk.Headless.Gpgx
                         ? S2RunCaptureRunner.CaptureKis2(movie, host, options.RunId,
                             Path.GetFileName(options.MoviePath),
                             DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                            sink, File.ReadAllBytes(options.RomPath))
+                            sink, File.ReadAllBytes(options.RomPath),
+                            initializationTiming == null ? null : initializationTiming.Writer)
                         : S2RunCaptureRunner.Capture(
                         movie,
                         host,
