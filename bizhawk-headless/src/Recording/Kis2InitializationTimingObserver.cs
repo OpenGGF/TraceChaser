@@ -264,14 +264,13 @@ namespace OpenGGF.BizHawk.Headless
             Register(Dispatch, OnDispatch);
             Register(PlayableArt, OnPlayableArt);
             Register(ObjectReturn, () => {
-                if (!initialObjects || liveId == 0x34) return;
+                if (!initialObjects) return;
                 if (liveId == 0x18 && platformInterruptSeen && !platformInterruptInputs.SequenceEqual(DryInterruptInputs()))
                     throw new InvalidDataException("Platform IRQ changed its FIFO, SAT, or scroll footprint");
                 engine.ResumePhase(); liveId = 0;
             });
             Register(Presentation, () => {
                 if (!initialObjects) return;
-                if (liveId == 0x34) engine.ResumePhase();
                 liveId = 0; initialObjects = false;
                 Phase("initial_presentation", Presentation);
             });
@@ -367,8 +366,8 @@ namespace OpenGGF.BizHawk.Headless
                 pendingAtDispatch = false;
                 return;
             }
-            if (id == 0x34 && liveId == id) return;
-            if (liveId == 0x34) engine.ResumePhase();
+            // RunObject dispatches each live SST slot separately (s2.asm:29833-29846),
+            // so every Obj34 title-card slot is its own callback phase.
             BeginObject(id, InitializationTimingFingerprint.S2ObjectCut.Dispatch);
             bodyReads = 0;
             bodyInputs = DryInterruptInputs();

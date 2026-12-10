@@ -14,6 +14,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("Kis2InitializationTimingObserver ends an ordinary decode at the primary return", OrdinaryDecode));
             tests.Add(new TestMain.TestCase("Kis2InitializationTimingObserver admits an interrupt at Sonic_RecordPos entry", RecordPositionEntryCut));
             tests.Add(new TestMain.TestCase("Kis2InitializationTimingObserver rejects an interrupt before Sonic_RecordPos", RejectsBeforeRecordPosition));
+            tests.Add(new TestMain.TestCase("Kis2InitializationTimingObserver gives each Obj34 slot its own phase", Obj34SlotPhases));
         }
 
         private static byte[] Kis2Rom()
@@ -147,6 +148,48 @@ namespace OpenGGF.BizHawk.Headless.Tests
             AssertEx.Throws<InvalidDataException>(
                 () => SonicCallbackInterrupt(Kis2InitializationTimingObserver.RecordPositionBegin - 2),
                 "No qualified adjacent callback cut");
+        }
+
+        // RunObject dispatches each live slot separately (s2.asm:29833-29846): two
+        // adjacent title-card slots are two initial_objects phases, not one.
+        private static void Obj34SlotPhases()
+        {
+            byte[] rom = Kis2Rom();
+            var host = new FakeS1Host(null);
+            var output = new StringWriter();
+            host.Ram[0xFE10] = 4;
+            using (var observer = new Kis2InitializationTimingObserver(host, rom))
+            {
+                Fire(host, Kis2InitializationTimingObserver.LeaveWait);
+                observer.FlushFrame(0, output);
+                Fire(host, Kis2InitializationTimingObserver.DisplayBegin);
+                Fire(host, Kis2InitializationTimingObserver.QueueClear);
+                host.SetCpuRegister("M68K A0", 0x0A0000);
+                Fire(host, Kis2InitializationTimingObserver.PrimaryTileDecodeCall);
+                Fire(host, Kis2InitializationTimingObserver.PrimaryTileDecodeReturn);
+                Fire(host, Kis2InitializationTimingObserver.Setup);
+                Fire(host, Kis2InitializationTimingObserver.Placement);
+                Fire(host, Kis2InitializationTimingObserver.Objects);
+                foreach (int slot in new[] { 0xB080, 0xB0C0 })
+                {
+                    host.Ram[slot & 0xFFFF] = 0x34;
+                    host.SetCpuRegister("M68K A0", (uint)(0xFF0000 | slot));
+                    Fire(host, Kis2InitializationTimingObserver.Dispatch);
+                    Fire(host, Kis2InitializationTimingObserver.ObjectReturn);
+                }
+                Fire(host, Kis2InitializationTimingObserver.Presentation);
+                Fire(host, Kis2InitializationTimingObserver.LeaveWait);
+                observer.FlushFrame(1, output);
+                observer.VerifyComplete();
+            }
+            var ordinals = new HashSet<string>();
+            foreach (string line in output.ToString().Split('\n'))
+            {
+                if (!line.Contains("\"phase\":\"initial_objects\"")) continue;
+                int at = line.IndexOf("\"phase_ordinal\":");
+                ordinals.Add(line.Substring(at, line.IndexOf(',', at) - at));
+            }
+            AssertEx.Equal(2, ordinals.Count);
         }
     }
 }
