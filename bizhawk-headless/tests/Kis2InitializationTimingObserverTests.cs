@@ -15,6 +15,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("Kis2InitializationTimingObserver admits an interrupt at Sonic_RecordPos entry", RecordPositionEntryCut));
             tests.Add(new TestMain.TestCase("Kis2InitializationTimingObserver rejects an interrupt before Sonic_RecordPos", RejectsBeforeRecordPosition));
             tests.Add(new TestMain.TestCase("Kis2InitializationTimingObserver gives each Obj34 slot its own phase", Obj34SlotPhases));
+            tests.Add(new TestMain.TestCase("Kis2InitializationTimingObserver holds a callback that starts after a between-callback row edge", CallbackEdgeHold));
         }
 
         private static byte[] Kis2Rom()
@@ -190,6 +191,61 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 ordinals.Add(line.Substring(at, line.IndexOf(',', at) - at));
             }
             AssertEx.Equal(2, ordinals.Count);
+        }
+
+        // The physical row ends after the first title-card slot returns; the second
+        // slot dispatches before that row's routine-zero interrupt, which lands in
+        // its body. The second slot's phase holds on the earlier row.
+        private static void CallbackEdgeHold()
+        {
+            byte[] rom = Kis2Rom();
+            var host = new FakeS1Host(null);
+            var output = new StringWriter();
+            host.Ram[0xFE10] = 4;
+            using (var observer = new Kis2InitializationTimingObserver(host, rom))
+            {
+                Fire(host, Kis2InitializationTimingObserver.LeaveWait);
+                observer.FlushFrame(0, output);
+                Fire(host, Kis2InitializationTimingObserver.DisplayBegin);
+                Fire(host, Kis2InitializationTimingObserver.QueueClear);
+                host.SetCpuRegister("M68K A0", 0x0A0000);
+                Fire(host, Kis2InitializationTimingObserver.PrimaryTileDecodeCall);
+                Fire(host, Kis2InitializationTimingObserver.PrimaryTileDecodeReturn);
+                Fire(host, Kis2InitializationTimingObserver.Setup);
+                Fire(host, Kis2InitializationTimingObserver.Placement);
+                Fire(host, Kis2InitializationTimingObserver.Objects);
+                host.Ram[0xB080] = 0x34;
+                host.Ram[0xB0C0] = 0x34;
+                host.SetCpuRegister("M68K A0", 0xFFB080);
+                Fire(host, Kis2InitializationTimingObserver.Dispatch);
+                Fire(host, Kis2InitializationTimingObserver.ObjectReturn);
+                observer.FlushFrame(1, output);
+                host.SetCpuRegister("M68K A0", 0xFFB0C0);
+                Fire(host, Kis2InitializationTimingObserver.Dispatch);
+                host.SetCpuRegister("M68K A7", 0xFFFE00);
+                host.SetU32(0xFE02, 0x3128C8 + 0x1000);
+                Fire(host, Kis2InitializationTimingObserver.Vint);
+                Fire(host, Kis2InitializationTimingObserver.ObjectReturn);
+                Fire(host, Kis2InitializationTimingObserver.Presentation);
+                Fire(host, Kis2InitializationTimingObserver.LeaveWait);
+                observer.FlushFrame(2, output);
+                observer.VerifyComplete();
+            }
+            string held = null, interrupted = null;
+            foreach (string line in output.ToString().Split('\n'))
+            {
+                if (!line.Contains("\"phase\":\"initial_objects\"")) continue;
+                if (line.Contains("\"raw_frame\":1,") && line.Contains("\"operation\":\"hold\"")) held = line;
+                if (line.Contains("\"raw_frame\":2,") && line.Contains("\"operation\":\"vint_0\"")) interrupted = line;
+            }
+            AssertEx.Equal(true, held != null && interrupted != null);
+            AssertEx.Equal(JsonOrdinal(held), JsonOrdinal(interrupted));
+        }
+
+        private static string JsonOrdinal(string line)
+        {
+            int at = line.IndexOf("\"phase_ordinal\":");
+            return line.Substring(at, line.IndexOf(',', at) - at);
         }
     }
 }

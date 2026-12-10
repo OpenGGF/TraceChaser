@@ -81,6 +81,10 @@ namespace OpenGGF.BizHawk.Headless
         private Action proveDeferredCut;
         private byte[] deferredCutInputs;
         private int platformReads, platformSlot;
+        private string heldRow;
+        private int heldRowFrame;
+        private TextWriter rowOutput;
+        private bool edgeBetweenCallbacks, interruptSinceEdge;
         private byte[] platformInterruptInputs;
         private bool platformInterruptSeen;
         private bool artCutPrepared;
@@ -179,12 +183,51 @@ namespace OpenGGF.BizHawk.Headless
                 new InitializationTimingFingerprint.RegionSelection(instruction, 6),
                 new InitializationTimingFingerprint.RegionSelection(RomLong(rom, instruction + 2), 2),
             }, new int[0]));
+            HoldAcrossCallbackEdge();
         }
 
         private void BeginObject(int id, InitializationTimingFingerprint.S2ObjectCut cut)
         {
             engine.BeginPhase("initial_objects", InitializationTimingFingerprint.ComputeS2ObjectCut(rom, Dispatch, id, cut));
             liveId = id;
+            HoldAcrossCallbackEdge();
+        }
+
+        // A physical row can end after one initial-object callback returns and
+        // before RunObjects dispatches the next (RunNextObject, s2.asm:29844-29846,
+        // reads neither clock nor RNG). Replay rows end at the routine-zero
+        // interrupt, so a phase that begins after such an edge and before that
+        // row's interrupt was already pending on the earlier row: it holds there.
+        private void HoldAcrossCallbackEdge()
+        {
+            if (!edgeBetweenCallbacks || interruptSinceEdge) return;
+            edgeBetweenCallbacks = false;
+            string[] lines = heldRow == null ? new string[0] : heldRow.TrimEnd('\n').Split('\n');
+            string last = lines.Length == 0 ? "" : lines[lines.Length - 1];
+            if (last.Length == 0 || !last.Contains("\"operation\":\"resume\"")
+                    || engine.ActiveOrdinal != int.Parse(JsonField(last, "phase_ordinal")) + 1)
+                throw new InvalidDataException("Callback-edge phase lacks a resumed predecessor on the held row");
+            heldRow += "{\"event\":\"load_phase_timing\",\"raw_frame\":" + heldRowFrame
+                + ",\"sequence\":" + lines.Length
+                + ",\"load_ordinal\":" + JsonField(last, "load_ordinal")
+                + ",\"phase_ordinal\":" + engine.ActiveOrdinal
+                + ",\"phase\":\"" + engine.ActivePhase
+                + "\",\"submission_fingerprint\":\"" + engine.ActiveFingerprint
+                + "\",\"operation\":\"hold\"}\n";
+        }
+
+        private static string JsonField(string line, string name)
+        {
+            string key = "\"" + name + "\":";
+            int at = line.IndexOf(key, StringComparison.Ordinal) + key.Length;
+            return line.Substring(at, line.IndexOf(',', at) - at);
+        }
+
+        private void ReleaseHeldRow()
+        {
+            if (heldRow == null) return;
+            rowOutput.Write(heldRow);
+            heldRow = null;
         }
 
         private void RecordWet(bool fifoRetained)
@@ -413,6 +456,12 @@ namespace OpenGGF.BizHawk.Headless
 
         private void OnVint()
         {
+            try { OnRoutineZeroInterrupt(); }
+            finally { interruptSinceEdge = true; }
+        }
+
+        private void OnRoutineZeroInterrupt()
+        {
             if (wetPaletteBranch != 0) throw new InvalidDataException("Wet service never reached its branch");
             if (displayPending)
             {
@@ -518,12 +567,22 @@ namespace OpenGGF.BizHawk.Headless
         /// <summary>Flush one physical row; rows before the cold load completes carry no represented input.</summary>
         public void FlushFrame(int rawFrame, TextWriter output)
         {
-            if (coldLoadCompleted) engine.FlushFrame(rawFrame, output);
-            else engine.DiscardUnrepresentedFrame();
+            if (!coldLoadCompleted) { engine.DiscardUnrepresentedFrame(); return; }
+            ReleaseHeldRow();
+            rowOutput = output;
+            edgeBetweenCallbacks = started && initialObjects && engine.ActivePhase == null;
+            interruptSinceEdge = false;
+            if (!edgeBetweenCallbacks) { engine.FlushFrame(rawFrame, output); return; }
+            // A row that ends between callbacks waits for the next so a callback-edge hold can join it.
+            var row = new StringWriter();
+            engine.FlushFrame(rawFrame, row);
+            heldRow = row.ToString();
+            heldRowFrame = rawFrame;
         }
 
         public void VerifyComplete()
         {
+            ReleaseHeldRow();
             if (displayPending || displayCompleted || tileDecodePending || tileDecodeCompleted || started)
                 throw new InvalidOperationException("incomplete KiS2 initialization load");
             engine.VerifyComplete();
