@@ -110,15 +110,21 @@ namespace OpenGGF.BizHawk.Headless.Tests
                         using (var readiness = session.OpenFile("initialization_hardware_timing.jsonl")) {
                             readiness.Writer.Write("tiny readiness\n"); readiness.Complete();
                         }
+                        using (var special = session.OpenFile("special_stage_initialization_timing.jsonl")) {
+                            special.Writer.Write("special startup\n"); special.Complete();
+                        }
                         session.Complete().Publish();
                     }
                     string extension = compressed ? ".gz" : "";
                     AssertEx.Equal("initialization_hardware_timing.jsonl" + extension
-                        + ",initialization_timing.jsonl" + extension, JoinRelativeFileNames(output));
+                        + ",initialization_timing.jsonl" + extension
+                        + ",special_stage_initialization_timing.jsonl" + extension, JoinRelativeFileNames(output));
                     if (compressed) {
                         AssertBytesEqual(new byte[0], Decompress(Path.Combine(output, "initialization_timing.jsonl.gz")));
                         AssertBytesEqual(Encoding.UTF8.GetBytes("tiny readiness\n"),
                             Decompress(Path.Combine(output, "initialization_hardware_timing.jsonl.gz")));
+                        AssertBytesEqual(Encoding.UTF8.GetBytes("special startup\n"),
+                            Decompress(Path.Combine(output, "special_stage_initialization_timing.jsonl.gz")));
                     }
                 }
             });

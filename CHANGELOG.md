@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- Capture stock Sonic 2 REV01 initialization through the first object pass
+  and sprite assembly. The recorder checks both player slots and preserves
+  the order of map palette, background, sprite and animated-art work.
+- Record S3K special-stage setup and first-wait timing in a separate V5
+  companion. The recorder checks the submitted routine, observed services
+  and return before completing a visit.
+
 - Admit an S3K initial-object V-int, wet or dry, inside a tail-jumped
   `Sprite_OnScreen_Test` or `Draw_Sprite`, which read neither clock nor RNG. A JSR caller or
   another parent still rejects, and a wet cut cannot pass a later clock read.
@@ -21,9 +28,12 @@
   `Ring_status_table` index, layout x/y and touch (`$604`) or attract (`-1`)
   kind of every ring newly taken. The first polled row of each engine or
   segment is a baseline and reports nothing.
-- Split the S3K initial object pass at the first object that reads
-  `V_int_run_count` or the RNG, admitting a dry routine-zero V-int cut only
-  across reviewed clock-free callbacks.
+- Split the S3K initial object pass at the first read of `V_int_run_count`
+  or the RNG. A dry routine-zero V-int in Gumball's attribute setup stays
+  before the seed read, even when dispatch happened on the previous row.
+  After the read, check the machine's child allocation and later dispatches.
+  Also qualify specific interruptions during the underwater palette copy,
+  snake-block collision, shield animation and dust animation.
 
 - Record whether each S3K run-gap row serviced its V-int, as the
   `gap_unserviced_vint_runs` companion to the admission census. Super

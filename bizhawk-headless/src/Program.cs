@@ -3055,7 +3055,8 @@ namespace BizHawk.Headless.Gpgx
                         sink,
                         options.LoadQueueState,
                         options.InitializationTiming ? sink.OpenInitializationTimingStream() : null,
-                        options.InitializationTiming ? sink.OpenInitializationHardwareTimingStream() : null);
+                        options.InitializationTiming ? sink.OpenInitializationHardwareTimingStream() : null,
+                        options.InitializationTiming ? new LazyOpenTextWriter(sink.OpenSpecialInitializationTimingStream) : null);
                     // The run-level interstitial hardware-timing stream
                     // outlives every segment, so it is completed here rather
                     // than at any EndSegment. A no-op unless a completion

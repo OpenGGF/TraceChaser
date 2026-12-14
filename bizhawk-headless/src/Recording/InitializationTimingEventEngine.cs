@@ -56,9 +56,7 @@ namespace OpenGGF.BizHawk.Headless
 
         public void BeginPhase(string phase, string submissionFingerprint)
         {
-            if (phase != "display_clear" && phase != "level_data_decode"
-                && phase != "level_setup" && phase != "initial_placement" && phase != "initial_objects" && phase != "initial_presentation")
-                throw new ArgumentException("unsupported initialization phase", "phase");
+            InitializationTimingFingerprint.RequirePhase(phase);
             if (submissionFingerprint == null || !Fingerprint.IsMatch(submissionFingerprint))
                 throw new ArgumentException("invalid ROM-backed operation fingerprint", "submissionFingerprint");
             if (loadOrdinal == 0 || active != null)

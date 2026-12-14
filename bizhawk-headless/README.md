@@ -984,10 +984,19 @@ ordering, cold-bootstrap exclusion, rejection paths, retail source vectors
 and all fixed instruction opcodes; supply the original `S1_ROM_PATH` for the
 last two controls. These units do not substitute for a native full-run capture.
 
-## Stock S2 level-display initialization observations
+## Stock S2 level initialization observations
 
 Pass `--initialization-timing` with `--run-id` on a full stock S2 REV01
-movie to record the native `display_clear` phase in the run-root companion.
-The recorder observes the masked title-art prefix, any routine-zero
-interrupt entries while it is active, and Level's pending DMA queue clear.
-Use `--compress` for publication. See the [V5 contract](../docs/trace-v5.md).
+movie to record level loads after bootstrap. The [V5 companion](../docs/trace-v5.md)
+contains only the phase identities and ordered hold, interrupt and resume
+events. Use `--compress` for publication. Keep the original movie and compare
+the other streams independently before installing a new companion.
+
+The observer follows the masked title-art prefix, tile decode, map and
+palette load, setup, placement and the first object pass. Sonic and CPU Tails
+can submit separate art jobs. Sprite assembly and animated art also have
+separate returns. An interrupt between them can publish the new sprite table.
+Wet service instead selects the current palette. Neither service drains the
+DMA queue. Competition, submerged service, a pending H-int transfer and
+unverified interrupt cuts stop the recording. The ordinary title loop and
+tile upload waits remain under their existing owners.

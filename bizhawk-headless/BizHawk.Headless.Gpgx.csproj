@@ -167,6 +167,7 @@
     <Compile Include="src/Recording/InitializationTimingFingerprint.cs" />
     <Compile Include="src/Recording/Kis2InitializationTimingObserver.cs" />
     <Compile Include="src/Recording/S3kInitializationTimingObserver.cs" />
+    <Compile Include="src/Recording/S3kSpecialStageInitializationObserver.cs" />
     <Compile Include="src/Recording/LazyOpenTextWriter.cs" />
     <Compile Include="src/Recording/DynamicArtRomProfile.cs" />
     <Compile Include="src/Recording/DynamicArtTransferState.cs" />
@@ -175,6 +176,7 @@
     <Compile Include="src/Recording/S1PlcHardwareTimingObserver.cs" />
     <Compile Include="src/Recording/S1InitializationTimingObserver.cs" />
     <Compile Include="src/Recording/S2LevelLoadInitializationTimingObserver.cs" />
+    <Compile Include="src/Recording/S2InitialLevelPass.cs" />
     <Compile Include="src/Recording/S1InitialObjectTimingGuard.cs" />
     <Compile Include="src/Recording/S2DynamicArtObserver.cs" />
     <Compile Include="src/Recording/LoadQueueStateEvent.cs" />

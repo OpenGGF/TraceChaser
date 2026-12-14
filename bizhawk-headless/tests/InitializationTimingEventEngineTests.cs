@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Linq;
 
 namespace OpenGGF.BizHawk.Headless.Tests
 {
@@ -25,12 +26,17 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("InitializationTiming initial-object service requires proven semantic cut", InitialObjectCuts, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming actual remaining callbacks validate relocated service", ReviewedRemainingCallbacks, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming water skim DMA tail checks both native return addresses", ReviewedSkimDmaTail, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming snake block tail checks inactive second player and native callers", SnakeBlockCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming dry animation tails require the matching script, parent and return", DryAnimationCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming post-animation PLC cut checks native PC and return", ReviewedPostAnimationPlcCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming water palette copy requires unchanged VInt publication", WaterPaletteCopyCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming post-animation AniPLC, palette-clear and GetDemoPtr cuts check return, water and Competition mode", ReviewedPostAnimationDemoPtrCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry Sonic history cut checks the live stack and later Tails routine", ReviewedDrySonicHistoryCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming dry DashDust cut checks the following lightning shield", ReviewedDryDashDustCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming inter-callback dry cut checks all three shield initializers", ReviewedDryInterCallbackShieldCut, game: "s3k"));
-            tests.Add(new TestMain.TestCase("InitializationTiming dry cut before a reviewed clock read ends at the reader's dispatch", DryCutBeforeInitialClockRead, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming dry cut stays before the actual initial clock read", DryCutBeforeInitialClockRead, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming clock reader setup requires the same dispatch, read and native returns", ClockReaderSetupCut, game: "s3k"));
+            tests.Add(new TestMain.TestCase("InitializationTiming clock reader child allocation keeps a checked suffix", ClockReaderAllocationCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming admits a cut inside a tail-jumped Sprite_OnScreen_Test or Draw_Sprite", OnScreenTestTailCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming admits a cut inside Knuckles_Init after its routine advance", KnucklesInitTailCut, game: "s3k"));
             tests.Add(new TestMain.TestCase("InitializationTiming capped phases and provisional tails roll back publication", CappedInitializationRollsBack, game: "s3k"));
@@ -313,7 +319,11 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 host.FireExecuteCallback(0x608); // Real placement/ring work, before object execution.
                 host.FireExecuteCallback(0x647E);
                 AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
-                host.FireExecuteCallback(0x60C80); host.FireExecuteCallback(0x608);
+                AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x60C80), "unmatched initial clock");
+                DispatchClockReader(host);
+                CompleteClockRead(host);
+                SetAllocationFrame(host, 0x1BB0E);
+                host.FireExecuteCallback(0x608);
                 host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x608);
                 host.FireExecuteCallback(0x648A);
                 AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "after animation entry");
@@ -368,6 +378,116 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     host.Ram[0xB02C] = 12;
                     AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
                     host.Ram[0xB02C] = 30;
+                    host.FireExecuteCallback(0x1AB02);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    AssertEx.Equal(true, output.ToString().Contains("\"phase\":\"initial_presentation\""));
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                    observer.FlushFrame(1, output);
+                    observer.VerifyComplete();
+                }
+            }
+        }
+
+        private enum AnimationCut { Admitted, Wet, Underwater, OtherScript, OtherCaller, OtherSlot,
+            OtherPass, OtherParent, MovedParent, LaterFrame, OtherAnimation, OtherPc, Competition,
+            MissingShield, Invincible, Blank, ActiveTimer }
+
+        private static void DryAnimationCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (var site in new[] {
+                new { Pc = 0x1AC12U, Target = 0x19602U, Script = 0x19A06U, Caller = 0x19672U, Slot = 0xCCE8 },
+                new { Pc = 0x1AC2EU, Target = 0x18B3EU, Script = 0x18DCAU, Caller = 0x18CA0U, Slot = 0xCC9E },
+                new { Pc = 0x19740U, Target = 0x19732U, Script = 0U, Caller = 0x1AB04U, Slot = 0xCCE8 }
+            })
+            foreach (AnimationCut cut in Enum.GetValues(typeof(AnimationCut))) {
+                bool lightning = site.Pc == 0x19740;
+                if (!lightning && cut >= AnimationCut.MissingShield) continue;
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    int slot = site.Slot;
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    WriteLong(host, 0x8000 + 28, slot == 0xCCE8 ? 9U : 10U);
+                    WriteLong(host, 0x8000 + 32, 0xFFFF0000 | (uint)slot);
+                    WriteLong(host, 0x8000 + 36, cut == AnimationCut.OtherScript ? 0U : site.Script);
+                    WriteLong(host, 0x8000 + 40, cut == AnimationCut.MovedParent ? 0xFFFFB04AU : 0xFFFFB000U);
+                    WriteLong(host, 0x8000 + 62, cut == AnimationCut.OtherPc ? 0x1AC00U : site.Pc);
+                    WriteLong(host, 0x8000 + 66, cut == AnimationCut.OtherCaller ? 0U : site.Caller);
+                    if (!lightning) WriteLong(host, 0x8000 + 70, 0x1AB04);
+                    WriteLong(host, 0x8000 + (lightning ? 70 : 74), cut == AnimationCut.OtherPass ? 0x648AU : 0x6484U);
+                    WriteLong(host, slot, cut == AnimationCut.OtherSlot ? 0U : site.Target);
+                    if (lightning) {
+                        if (cut != AnimationCut.OtherScript) host.Ram[slot + 0x21] = 1;
+                        if (cut != AnimationCut.MissingShield) host.Ram[0xB02B] = 0x21;
+                        if (cut == AnimationCut.Invincible) host.Ram[0xB02B] |= 2;
+                        if (cut == AnimationCut.Blank) host.Ram[0xB020] = 0x1C;
+                        if (cut == AnimationCut.ActiveTimer) host.Ram[slot + 0x24] = 1;
+                    }
+                    if (cut != AnimationCut.OtherParent) host.Ram[slot + 0x42] = 0xB0;
+                    if (cut == AnimationCut.Wet) host.Ram[0xF730] = 1;
+                    if (cut == AnimationCut.Underwater) host.Ram[0xB02A] = 0x40;
+                    if (cut == AnimationCut.LaterFrame) host.Ram[slot + 0x23] = 1;
+                    if (cut == AnimationCut.OtherAnimation) host.Ram[slot + 0x20] = 1;
+                    if (cut == AnimationCut.Competition) host.Ram[0xFFE9] = 1;
+                    if (cut != AnimationCut.Admitted) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    AssertEx.Equal(true, output.ToString().Contains("\"phase\":\"initial_presentation\""));
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                    observer.FlushFrame(1, output);
+                    observer.VerifyComplete();
+                }
+            }
+        }
+
+        private enum SnakeCut { Admitted, OtherPc, OtherSlot, OtherReturn, OtherParent, OtherPass,
+            OtherPlayer, ActivePlayerTwo, WrongCount, DeferredWork }
+
+        private static void SnakeBlockCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (SnakeCut cut in Enum.GetValues(typeof(SnakeCut))) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    host.Ram[0xF600] = 0x8C; host.Ram[0xF730] = 1;
+                    host.Ram[0xF624] = 0x8A; host.Ram[0xF625] = 0xFF;
+                    WriteLong(host, 0x8000 + 32, 0xFFFFB456);
+                    WriteLong(host, 0x8000 + 36, cut == SnakeCut.OtherPlayer ? 0xFFFFB04AU : 0xFFFFB000U);
+                    WriteLong(host, 0x8000 + 28, cut == SnakeCut.WrongCount ? 95U : 94U);
+                    WriteLong(host, 0x8000 + 62, cut == SnakeCut.OtherPc ? 0x1DC62U : 0x1DC66U);
+                    WriteLong(host, 0x8000 + 66, cut == SnakeCut.OtherReturn ? 0x25746U : 0x25744U);
+                    WriteLong(host, 0x8000 + 70, cut == SnakeCut.OtherParent ? 0x1AB08U : 0x1AB04U);
+                    WriteLong(host, 0x8000 + 74, cut == SnakeCut.OtherPass ? 0x648AU : 0x6484U);
+                    WriteLong(host, 0xB456, cut == SnakeCut.OtherSlot ? 0x256BEU : 0x25724U);
+                    if (cut == SnakeCut.ActivePlayerTwo) host.Ram[0xB04E] = 0x80;
+                    if (cut == SnakeCut.DeferredWork) host.Ram[0xF64F] = 1;
+                    if (cut != SnakeCut.Admitted) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    WriteLong(host, 0xB4A0, 0x123456);
+                    host.SetCpuRegister("M68K A0", 0xFFFFB4A0);
+                    host.SetCpuRegister("M68K A1", 0x123456);
+                    AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                    WriteLong(host, 0xB4A0, 0x256BE);
+                    host.SetCpuRegister("M68K A1", 0x256BE);
                     host.FireExecuteCallback(0x1AB02);
                     var output = new StringWriter();
                     observer.FlushFrame(0, output);
@@ -468,6 +588,54 @@ namespace OpenGGF.BizHawk.Headless.Tests
             }
         }
 
+        private enum WaterCopy { Normal, NotWetAtEntry, FullyUnderwater, Deferred, ChangedLine,
+            ChangedPalette, WrongCaller, WrongLoad, WrongCursor, WrongCount, OtherMode, OtherPc, Competition }
+
+        private static void WaterPaletteCopyCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (WaterCopy cut in Enum.GetValues(typeof(WaterCopy))) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    host.Ram[0xF600] = 0x8C;
+                    host.Ram[0xF624] = 0x8A; host.Ram[0xF625] = 0xFF;
+                    if (cut != WaterCopy.NotWetAtEntry) host.Ram[0xF730] = 1;
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    WriteLong(host, 0x8000 + 62, cut == WaterCopy.OtherPc ? 0x3E0AU : 0x3E08U);
+                    WriteLong(host, 0x8000 + 66, cut == WaterCopy.WrongCaller ? 0x7A0CU : 0x7A06U);
+                    WriteLong(host, 0x8000 + 70, cut == WaterCopy.WrongLoad ? 0x6490U : 0x649AU);
+                    WriteLong(host, 0x8000 + 44, cut == WaterCopy.WrongCursor ? 0xFFFFFCE4U : 0xFFFFF0E4U);
+                    WriteLong(host, 0x8000 + 28, cut == WaterCopy.WrongCount ? 6U : 7U);
+                    host.Ram[0xF730] = 1;
+                    host.Ram[0xF0E0] = 0xE;
+                    if (cut == WaterCopy.ChangedPalette) host.Ram[0xFC7F] ^= 2;
+                    if (cut == WaterCopy.ChangedLine) host.Ram[0xF625] = 0xA0;
+                    if (cut == WaterCopy.FullyUnderwater) host.Ram[0xF64E] = 1;
+                    if (cut == WaterCopy.Deferred) host.Ram[0xF64F] = 1;
+                    if (cut == WaterCopy.OtherMode) host.Ram[0xF600] = 0;
+                    if (cut == WaterCopy.Competition) host.Ram[0xFFE9] = 1;
+                    if (cut != WaterCopy.Normal) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "after animation entry");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608); host.FireExecuteCallback(0x64DC);
+                    observer.FlushFrame(1, output);
+                    observer.VerifyComplete();
+                    string[] lines = output.ToString().TrimEnd().Split('\n');
+                    AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"phase\":\"initial_presentation\""));
+                    AssertEx.Equal(true, lines[lines.Length - 2].Contains("\"operation\":\"vint_0\""));
+                }
+            }
+        }
+
         private static void ReviewedDrySonicHistoryCut()
         {
             string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
@@ -549,14 +717,185 @@ namespace OpenGGF.BizHawk.Headless.Tests
             }
         }
 
-        private enum ClockReadCase { Admitted, AdmittedInAttributes, AttributesOtherCaller, UnreviewedIntermediate, WetCut, ReaderNeverDispatched, NoCut }
+        private static void DispatchClockReader(FakeS1Host host)
+        {
+            WriteLong(host, 0xB65C, 0x60C56);
+            host.SetCpuRegister("M68K A0", 0xFFFFB65C);
+            host.SetCpuRegister("M68K A1", 0x60C56);
+            host.FireExecuteCallback(0x1AB02);
+        }
+
+        private static void CompleteClockRead(FakeS1Host host)
+        {
+            host.SetCpuRegister("M68K A7", 0xFFFF8046);
+            WriteLong(host, 0x8046, 0x1AB04);
+            WriteLong(host, 0x804A, 0x6484);
+            WriteLong(host, 0xB65C, 0x60CB8);
+            host.FireExecuteCallback(0x60C7A);
+            host.FireExecuteCallback(0x60C80);
+        }
+
+        private static void SetAllocationFrame(FakeS1Host host, uint pc)
+        {
+            host.SetCpuRegister("M68K A7", 0xFFFF8000);
+            WriteLong(host, 0x8000 + 28, 87);
+            WriteLong(host, 0x8000 + 32, 0xFFFFB65C);
+            WriteLong(host, 0x8000 + 40, pc == 0x840A6 ? 0x6141EU : 0x613FA);
+            WriteLong(host, 0x8000 + 62, pc);
+            int caller = 0x8000 + 66;
+            if (pc < 0x84060) {
+                WriteLong(host, caller, 0x8406A);
+                caller += 4;
+            }
+            WriteLong(host, caller, 0x60CB8);
+            WriteLong(host, caller + 4, 0x1AB04);
+            WriteLong(host, caller + 8, 0x6484);
+        }
+
+        private enum AllocationCut { Accepted, Wet, Competition, Operand, WrongCount, WrongSlot, WrongParent,
+            WrongGrandparent, WrongPass, OtherChildTable, LaterDispatch, UnknownChild, RandomChild }
+
+        private static void ClockReaderAllocationCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (AllocationCut cut in Enum.GetValues(typeof(AllocationCut))) {
+                foreach (uint pc in new uint[] { 0x1BB0A, 0x1BB0E, 0x1BB10, 0x8406C, 0x840A6 }) {
+                    if (cut != AllocationCut.Accepted && pc != 0x1BB0E) continue;
+                    var host = new FakeS1Host(null);
+                    using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                        host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                        host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                        host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                        DispatchClockReader(host);
+                        CompleteClockRead(host);
+                        var output = new StringWriter();
+                        observer.FlushFrame(0, output);
+                        SetAllocationFrame(host, pc);
+                        switch (cut) {
+                            case AllocationCut.Wet: host.Ram[0xF730] = 1; break;
+                            case AllocationCut.Competition: host.Ram[0xFFE9] = 1; break;
+                            case AllocationCut.Operand: WriteLong(host, 0x8000 + 62, 0x1BB0C); break;
+                            case AllocationCut.WrongCount: WriteLong(host, 0x8000 + 28, 86); break;
+                            case AllocationCut.WrongSlot:
+                                WriteLong(host, 0x8000 + 28, 86);
+                                WriteLong(host, 0x8000 + 32, 0xFFFFB6A6);
+                                WriteLong(host, 0xB6A6, 0x60CB8);
+                                break;
+                            case AllocationCut.WrongParent: WriteLong(host, 0x8000 + 66, 0x8406C); break;
+                            case AllocationCut.WrongGrandparent: WriteLong(host, 0x8000 + 70, 0x60CB6); break;
+                            case AllocationCut.WrongPass: WriteLong(host, 0x8000 + 78, 0x6490); break;
+                            case AllocationCut.OtherChildTable: WriteLong(host, 0x8000 + 40, 0x61426); break;
+                            case AllocationCut.LaterDispatch:
+                                WriteLong(host, 0xB6A6, 0x123456);
+                                host.SetCpuRegister("M68K A0", 0xFFFFB6A6);
+                                host.SetCpuRegister("M68K A1", 0x123456);
+                                host.FireExecuteCallback(0x1AB02);
+                                break;
+                        }
+                        if (cut != AllocationCut.Accepted && cut != AllocationCut.UnknownChild && cut != AllocationCut.RandomChild) {
+                            AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                            continue;
+                        }
+                        host.FireExecuteCallback(0x608);
+                        uint target = cut == AllocationCut.UnknownChild ? 0x123456U
+                            : cut == AllocationCut.RandomChild ? 0x60EBAU : 0x60D58;
+                        WriteLong(host, 0xB6A6, target);
+                        host.SetCpuRegister("M68K A0", 0xFFFFB6A6);
+                        host.SetCpuRegister("M68K A1", target);
+                        if (cut != AllocationCut.Accepted) {
+                            AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
+                            continue;
+                        }
+                        host.FireExecuteCallback(0x1AB02);
+                        host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                        observer.FlushFrame(1, output);
+                        observer.VerifyComplete();
+                        var objects = output.ToString().Split('\n').Where(s => s.Contains("\"phase\":\"initial_objects\"")).ToArray();
+                        AssertEx.Equal(4, objects.Length);
+                        AssertEx.Equal(true, objects[0].Contains("\"operation\":\"resume\""));
+                        AssertEx.Equal(true, objects[1].Contains("\"operation\":\"hold\""));
+                        AssertEx.Equal(true, objects[2].Contains("\"operation\":\"vint_0\""));
+                        AssertEx.Equal(true, objects[3].Contains("\"operation\":\"resume\""));
+                    }
+                }
+            }
+        }
+
+        private enum SetupCut { Admitted, Wet, OtherCaller, OtherParent, OtherPass, OtherSlot, OtherRoutine,
+            OtherCount, OperandPc, MissingRead, ChangedReader, MissingPostRead }
+
+        private static void ClockReaderSetupCut()
+        {
+            string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
+            if (string.IsNullOrEmpty(path)) throw new TestMain.SkipTestException("S3K_ROM_PATH is not set");
+            byte[] rom = File.ReadAllBytes(path);
+            foreach (SetupCut cut in Enum.GetValues(typeof(SetupCut))) {
+                var host = new FakeS1Host(null);
+                using (var observer = new S3kInitializationTimingObserver(host, rom, phase => Fp)) {
+                    host.FireExecuteCallback(0x6000); host.FireExecuteCallback(0x62CC);
+                    host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
+                    host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
+                    DispatchClockReader(host);
+                    var output = new StringWriter();
+                    observer.FlushFrame(0, output);
+                    var dispatch = output.ToString().Split('\n').Single(s => s.Contains("\"phase\":\"initial_objects\""));
+                    AssertEx.Equal(true, dispatch.Contains("\"operation\":\"hold\""));
+                    host.SetCpuRegister("M68K A7", 0xFFFF8000);
+                    if (cut == SetupCut.Wet) host.Ram[0xF730] = 1;
+                    if (cut == SetupCut.OtherRoutine) WriteLong(host, 0xB65C, 0x60F2E);
+                    if (cut == SetupCut.OtherSlot) WriteLong(host, 0xB6A6, 0x60C56);
+                    WriteLong(host, 0x8000 + 28, cut == SetupCut.OtherCount || cut == SetupCut.OtherSlot ? 86U : 87);
+                    WriteLong(host, 0x8000 + 32, cut == SetupCut.OtherSlot ? 0xFFFFB6A6 : 0xFFFFB65C);
+                    WriteLong(host, 0x8000 + 62, cut == SetupCut.OperandPc ? 0x8404EU : 0x8404C);
+                    WriteLong(host, 0x8000 + 66, cut == SetupCut.OtherCaller ? 0x60F38U : 0x60C60);
+                    WriteLong(host, 0x8000 + 70, cut == SetupCut.OtherParent ? 0x1AB08U : 0x1AB04);
+                    WriteLong(host, 0x8000 + 74, cut == SetupCut.OtherPass ? 0x648AU : 0x6484);
+                    if (cut != SetupCut.Admitted && cut != SetupCut.MissingRead
+                        && cut != SetupCut.ChangedReader && cut != SetupCut.MissingPostRead) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x608), "unsupported initial-object");
+                        continue;
+                    }
+                    host.FireExecuteCallback(0x608);
+                    if (cut == SetupCut.MissingRead) {
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB04), "incomplete initial clock");
+                        continue;
+                    }
+                    if (cut == SetupCut.ChangedReader) {
+                        host.SetCpuRegister("M68K A0", 0xFFFFB6A6);
+                        WriteLong(host, 0xB6A6, 0x60CB8);
+                        AssertEx.Throws<InvalidOperationException>(() => CompleteClockRead(host), "unmatched initial clock");
+                        continue;
+                    }
+                    if (cut == SetupCut.MissingPostRead) {
+                        host.SetCpuRegister("M68K A7", 0xFFFF8046);
+                        WriteLong(host, 0xB65C, 0x60CB8);
+                        host.FireExecuteCallback(0x60C7A);
+                        AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x6484), "incomplete initial clock");
+                        continue;
+                    }
+                    CompleteClockRead(host);
+                    host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
+                    observer.FlushFrame(1, output);
+                    observer.VerifyComplete();
+                    var objects = output.ToString().Split('\n').Where(s => s.Contains("\"phase\":\"initial_objects\"")).ToArray();
+                    AssertEx.Equal(4, objects.Length);
+                    AssertEx.Equal(true, objects[1].Contains("\"operation\":\"vint_0\""));
+                    AssertEx.Equal(true, objects[2].Contains("\"operation\":\"resume\""));
+                    AssertEx.Equal(true, objects[3].Contains("\"operation\":\"resume\""));
+                }
+            }
+        }
+
+        private enum ClockReadCase { Admitted, AdmittedInAttributes, AttributesOtherCaller, UnreviewedIntermediate, RngBeforeReader, WetCut, ReaderNeverDispatched, NoCut }
 
         /// <summary>A dry zero-routine cut inside Obj_GumballTriangleBumper's
         /// init precedes Obj_GumballMachine's V_int_run_count -> RNG_seed copy
         /// (sonic3k.asm:127458-127466,127693-127730), either between its LEA and
         /// JSR or inside the SetUp_ObjAttributes it calls (176992-177009). The
         /// service stays in the current initial_objects operation, which ends at
-        /// the reader's dispatch. SetUp_ObjAttributes from another caller rejects.</summary>
+        /// the clock read. SetUp_ObjAttributes from an unproven caller rejects.</summary>
         private static void DryCutBeforeInitialClockRead()
         {
             string path = Environment.GetEnvironmentVariable("S3K_ROM_PATH");
@@ -569,7 +908,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     host.FireExecuteCallback(0x6326); host.FireExecuteCallback(0x632C);
                     host.FireExecuteCallback(0x6468); host.FireExecuteCallback(0x647E);
                     WriteLong(host, 0xB4EA, 0x60F2E);
-                    WriteLong(host, 0xB534, testCase == ClockReadCase.UnreviewedIntermediate ? 0x123456U : 0x60F2E);
+                    WriteLong(host, 0xB534, testCase == ClockReadCase.UnreviewedIntermediate ? 0x123456U
+                        : testCase == ClockReadCase.RngBeforeReader ? 0x3DA00U : 0x60F2E);
                     WriteLong(host, 0xB65C, 0x60C56);
                     host.SetCpuRegister("M68K A7", 0xFFFF8000);
                     WriteLong(host, 0x8000 + 28, 92);
@@ -604,15 +944,13 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     }
                     host.SetCpuRegister("M68K A0", 0xFFFFB534);
                     host.SetCpuRegister("M68K A1", RamLongOf(host, 0xB534));
-                    if (testCase == ClockReadCase.UnreviewedIntermediate) {
+                    if (testCase == ClockReadCase.UnreviewedIntermediate || testCase == ClockReadCase.RngBeforeReader) {
                         AssertEx.Throws<InvalidOperationException>(() => host.FireExecuteCallback(0x1AB02), "unreviewed remaining");
                         continue;
                     }
                     host.FireExecuteCallback(0x1AB02);
-                    host.SetCpuRegister("M68K A0", 0xFFFFB65C);
-                    host.SetCpuRegister("M68K A1", 0x60C56);
-                    host.FireExecuteCallback(0x1AB02);
-                    host.FireExecuteCallback(0x60C80);
+                    DispatchClockReader(host);
+                    CompleteClockRead(host);
                     host.FireExecuteCallback(0x6484); host.FireExecuteCallback(0x648A); host.FireExecuteCallback(0x64DC);
                     var output = new StringWriter();
                     observer.FlushFrame(0, output);
