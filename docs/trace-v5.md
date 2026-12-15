@@ -56,13 +56,25 @@ contiguous ordinals, and `sha256:` submission fingerprints are mandatory.
 Timing never supplies gameplay values or creates work.
 
 Full named stock S2 REV01 runs may opt into the existing run-root
-`initialization_timing.jsonl.gz`. The recorder emits `load_phase_timing` for
-the prepared `display_clear` phase only, starting with the masked ClearScreen
-and LoadTitleCard prefix and resuming at Level's DMA reset. Raw movie rows use
+`initialization_timing.jsonl.gz`. After the masked `display_clear` prefix,
+the recorder observes `level_data_decode`, `level_setup`, `initial_placement`,
+`initial_objects` and `initial_presentation`. Each prepared operation has its
+own ordinal and ROM fingerprint. Phase names can repeat within a load. Map
+palette installation precedes background setup, each live slot dispatch
+precedes its player art commitment if present, and sprite assembly precedes
+animated art. No player data, queue payload or palette bytes are recorded.
+Raw movie rows use
 the same physical coordinate as the manifest, including its gaps. A native
 zero-routine entry is recorded as `vint_0`. The observer emits only matching
 phase identity and ordered hold/service/resume observations. The initial
 bootstrap is excluded.
+
+S3K uses a separate run-root `special_stage_initialization_timing.jsonl.gz`
+for special-stage setup. It uses the same `load_phase_timing` fields and
+absolute physical input rows. Visit ordinals start at one independently of
+Level loads. Each visit has `special_stage_setup` followed by
+`special_stage_entry_tail`. See the [native recorder](capture-s3k.md) for
+the request and service boundaries.
 
 Sonic CD stage traces may carry `vint_service_timing.jsonl`: one
 `{"event":"vint_not_serviced","raw_frame":N}` per trace row whose VBlank
@@ -112,8 +124,9 @@ An S3K level member in the `complete_run` profile may contain a
 `s3k_level_loop_module_hold` event in its hardware timing stream.
 It contains `event`, the held physical `raw_frame`, and the
 `vint_return_pc` shared with the native partial-pass observer.
-The audited returns are `$1AB04` in the object scan and `$5502C`
-in the screen-event palette scan. The two contiguous rows hold
+The audited returns are `$1AB04` in the object scan, `$4EA5E` during
+block lookup in `sub_4EA4A` and `$5502C` in the screen-event palette
+scan. The two contiguous rows hold
 the gameplay clock and advance VInt and lag once. The preceding
 row starts the represented ordinary level iteration. An event comes
 before any readiness edges on its row and does not name a job.

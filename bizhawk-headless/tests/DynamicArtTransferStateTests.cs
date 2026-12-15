@@ -30,6 +30,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "DynamicArtTransferState requires S2 completion requests to match their submission",
                 RequiresS2CompletionRequestsToMatchSubmission));
             tests.Add(new TestMain.TestCase(
+                "DynamicArtTransferState rejects reversed DMA discards in segments and gaps",
+                RejectsOutOfOrderDiscards));
+            tests.Add(new TestMain.TestCase(
                 "DynamicArtTransferState rejects a cross-profile completion",
                 RejectsCrossProfileCompletion));
             tests.Add(new TestMain.TestCase(
@@ -203,6 +206,43 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     DynamicArtRomProfile.Sonic2Rev01).ValidateSegment(
                     new[] { submission, reorderedCompletion }),
                 "ROM completion requests do not match");
+        }
+
+        private static void RejectsOutOfOrderDiscards()
+        {
+            var context = new DynamicArtRunLifecycleContext(DynamicArtRomProfile.Sonic2Rev01);
+            var requests = new[] { RomRequest(0x50000, 0, 0xF000, 0x20) };
+            var submitted = new[]
+            {
+                new DynamicArtTransferEdge(0, 1, DynamicArtTransferPhase.Submitted,
+                    "sonic", DynamicArtSubmissionOrigin.Segment, 1, 0, 0, 0, false,
+                    context.CallbackValidator, 0x14AA, requests),
+                new DynamicArtTransferEdge(1, 2, DynamicArtTransferPhase.Submitted,
+                    "sonic", DynamicArtSubmissionOrigin.Segment, 2, 0, 1, 0, false,
+                    context.CallbackValidator, 0x14AA, requests)
+            };
+            var discard = new DynamicArtTransferEdge(2, 2, DynamicArtTransferPhase.Discarded,
+                "sonic", DynamicArtSubmissionOrigin.Segment, 2, 1, 0, 1, false,
+                context.CallbackValidator, 0x4030, requests);
+            AssertEx.Throws<ArgumentException>(() => context.ValidateSegment(new[]
+            {
+                new DynamicArtTransferEnvelope(0, submitted, new long[] { 1, 2 }),
+                new DynamicArtTransferEnvelope(1, new[] { discard }, new long[] { 1 })
+            }), "FIFO");
+
+            var gap = new DynamicArtRunLifecycleContext(DynamicArtRomProfile.Sonic2Rev01);
+            var ledger = new[]
+            {
+                new DynamicArtTransferDescriptor(1, "sonic", 1, DynamicArtSubmissionOrigin.Segment, requests),
+                new DynamicArtTransferDescriptor(2, "sonic", 2, DynamicArtSubmissionOrigin.Segment, requests)
+            };
+            var edge = new DynamicArtGapEdge(2, 2, DynamicArtTransferPhase.Discarded,
+                "sonic", DynamicArtSubmissionOrigin.Segment, 2, 10, 0,
+                gap.CallbackValidator, 0x4030, requests);
+            var transition = new DynamicArtGapTransition(edge,
+                DynamicArtTransferState.ComputeLedgerHash(ledger), new[] { ledger[0] });
+            AssertEx.Throws<ArgumentException>(
+                () => gap.ValidateGap(new[] { transition }, ledger), "FIFO");
         }
 
         private static void RejectsCrossProfileCompletion()

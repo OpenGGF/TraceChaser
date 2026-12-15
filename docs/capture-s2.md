@@ -40,6 +40,13 @@ Use `--run-id NAME` for a complete auto-segmented run with a mandatory
   --output /absolute/scratch/s2-complete
 ```
 
+For a full stock REV01 run, add `--initialization-timing --compress` to
+capture level entry after bootstrap. The [native observer](../bizhawk-headless/README.md#stock-s2-level-initialization-observations)
+checks both player slots. A change in the visible sprite table can separate
+sprite assembly from animated art even when no new input row starts between
+them. Compare the movie, segment boundaries and physics independently before
+installing `initialization_timing.jsonl.gz`.
+
 Level metadata (plain and run mode) carries `level_entry_placement_source`:
 `start_table` when `Last_star_pole_hit` (`$FE30`) is clear at
 `LevelSizeLoad` (`s2.asm:14774-14792`), otherwise `starpost_restore`

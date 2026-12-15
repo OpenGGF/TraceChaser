@@ -860,11 +860,10 @@ namespace OpenGGF.BizHawk.Headless.Tests
         private static void CapturesRetailOwnerSmoke()
         {
             byte[] rom = File.ReadAllBytes(Environment.GetEnvironmentVariable("S2_ROM_PATH"));
-            string moviePath = Path.GetFullPath(Path.Combine(
-                AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..",
-                "src", "test", "resources", "traces", "s2", "runs",
+            string moviePath = Path.Combine(
+                EndToEndTests.FixtureRoot, "s2", "runs",
                 "s2-sonic-tails-complete-emeralds",
-                "sonic-2-sonic-tails-complete-emeralds.bk2"));
+                "sonic-2-sonic-tails-complete-emeralds.bk2");
             Bk2Movie movie = Bk2Reader.Read(moviePath);
             var expected = new HashSet<string>
             {
@@ -906,9 +905,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
         private static void CapturesRetailTailsPilotProbe()
         {
             byte[] rom = File.ReadAllBytes(Environment.GetEnvironmentVariable("S2_ROM_PATH"));
-            string tracesRoot = Path.GetFullPath(Path.Combine(
-                AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", "..",
-                "src", "test", "resources", "traces", "s2"));
+            string tracesRoot = Path.Combine(
+                EndToEndTests.FixtureRoot, "s2");
             string requestedMovie = Environment.GetEnvironmentVariable(
                 "S2_PILOT_PROBE_MOVIE");
             string[] moviePaths = String.IsNullOrEmpty(requestedMovie)

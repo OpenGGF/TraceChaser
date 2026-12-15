@@ -1089,8 +1089,10 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 AssertContains(
                     passLines[0], "\"input_sample_frame\":1");
                 AssertContains(
-                    passLines[0], "\"input_sample_bk2_frame\":10");
+                    passLines[0], "\"input_sample_bk2_frame\":9");
                 AssertContains(passLines[1], "{\"frame\":3,");
+                AssertContains(passLines[1], "\"input_sample_frame\":3,");
+                AssertContains(passLines[1], "\"input_sample_bk2_frame\":11,");
                 AssertContains(
                     passLines[1], "\"pass_sequence\":1");
                 AssertContains(
@@ -1276,14 +1278,17 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
             public void Advance()
             {
-                CompletedFrame++;
-                SetU16(0xFE04, (ushort)CompletedFrame);
-                SetU16(0xB008, (ushort)(0x0100 + CompletedFrame));
-                SetU16(0xB00C, (ushort)(0x0300 + CompletedFrame));
+                // Like GPGX, expose the previous completed count to
+                // callbacks inside Advance. Movie row n produces frame n+1.
+                int nextFrame = CompletedFrame + 1;
+                SetU16(0xFE04, (ushort)nextFrame);
+                SetU16(0xB008, (ushort)(0x0100 + nextFrame));
+                SetU16(0xB00C, (ushort)(0x0300 + nextFrame));
                 if (onAdvance != null)
                 {
-                    onAdvance(this, CompletedFrame);
+                    onAdvance(this, nextFrame);
                 }
+                CompletedFrame = nextFrame;
             }
 
             public byte ReadMainRamByte(int offset)

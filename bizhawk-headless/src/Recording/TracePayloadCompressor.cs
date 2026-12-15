@@ -156,6 +156,7 @@ namespace OpenGGF.BizHawk.Headless
                 || MatchesPrefixAndExtension(fileName, "physics", ".csv")
                 || fileName == "initialization_timing.jsonl"
                 || fileName == "initialization_hardware_timing.jsonl"
+                || fileName == S3kSpecialStageInitializationObserver.FileName
                 || fileName == ScdVIntServiceObserver.FileName;
         }
 
@@ -164,6 +165,7 @@ namespace OpenGGF.BizHawk.Headless
             return IsTracePayloadName(fileName)
                 && (fileName == "initialization_timing.jsonl"
                     || fileName == "initialization_hardware_timing.jsonl"
+                    || fileName == S3kSpecialStageInitializationObserver.FileName
                     || fileName == ScdVIntServiceObserver.FileName
                     || length >= ThresholdBytes);
         }

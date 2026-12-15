@@ -180,8 +180,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
         private static void PinsGameDiscriminatedReferenceSchema()
         {
-            string path = Path.Combine(EndToEndTests.RepositoryRoot, "tools",
-                "tracechaser", "contracts", "audio",
+            string path = Path.Combine(EndToEndTests.TraceChaserRoot,
+                "contracts", "audio",
                 "override-resume-first-divergence-reference-v1.schema.json");
             JObject schema = JObject.Parse(File.ReadAllText(path));
             JArray alternatives = (JArray)schema["oneOf"];

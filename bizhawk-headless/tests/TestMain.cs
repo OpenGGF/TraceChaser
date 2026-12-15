@@ -223,6 +223,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             S3kExactKosMeasurementObserverTests.Register(tests);
             S3kPartialObjectPassObserverTests.Register(tests);
             InitializationTimingEventEngineTests.Register(tests);
+            S3kSpecialStageInitializationTests.Register(tests);
             S3KTraceCsvWriterTests.Register(tests);
             S3KTraceMetadataWriterTests.Register(tests);
             S3KTraceCaptureRunnerTests.Register(tests);

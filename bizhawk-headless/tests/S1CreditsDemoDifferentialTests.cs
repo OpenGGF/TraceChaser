@@ -55,14 +55,21 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 estimatedSeconds: 45.0));
         }
 
+        private static string PredecessorRoot
+        {
+            get
+            {
+                return Path.Combine(EndToEndTests.RepositoryRoot,
+                    "docs", "architecture", "validation", "trace",
+                    "2026-08-04-s1-credits-predecessor");
+            }
+        }
+
         private static void PredecessorEvidenceIsComplete()
         {
-            string root = Path.Combine(EndToEndTests.RepositoryRoot,
-                "docs", "architecture", "validation", "trace",
-                "2026-08-04-s1-credits-predecessor");
             foreach (string directory in Directories)
             {
-                string physics = Path.Combine(root, directory, "physics.csv");
+                string physics = Path.Combine(PredecessorRoot, directory, "physics.csv");
                 AssertEx.Equal(true, File.Exists(physics));
                 string header;
                 using (var reader = new StreamReader(physics))
@@ -243,7 +250,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     "--trace-profile", "credits_demo", "--credits-target", "all",
                     "--credits-raw-observations", sidecar,
                     "--credits-raw-observation-id", "publication-failure"
-                });
+                }, EndToEndTests.FixtureRoot);
                 int result = global::BizHawk.Headless.Gpgx.Program
                     .RunS1CreditsDemoForTests(
                         options, new Version(2, 11),
@@ -279,7 +286,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     "--trace-profile", "credits_demo", "--credits-target", "all",
                     "--credits-raw-observations", sidecar,
                     "--credits-raw-observation-id", "seal-failure"
-                });
+                }, EndToEndTests.FixtureRoot);
                 int result = global::BizHawk.Headless.Gpgx.Program
                     .RunS1CreditsDemoForTests(
                         options, new Version(2, 11),
@@ -359,7 +366,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "--credits-target", "all",
                 "--credits-raw-observations", sidecarPath,
                 "--credits-raw-observation-id", captureId
-            }, stdout, stderr);
+            }, stdout, stderr, EndToEndTests.FixtureRoot);
             AssertEx.Equal(string.Empty, stderr.ToString());
             AssertEx.Equal(0, exitCode);
             AssertContains(stdout.ToString(),
@@ -404,8 +411,6 @@ namespace OpenGGF.BizHawk.Headless.Tests
             string sidecarPath)
         {
             Dictionary<string, JObject> evidence = ReadRawObservations(sidecarPath);
-            string predecessorRoot = Path.Combine(EndToEndTests.RepositoryRoot,
-                "src", "test", "resources", "traces", "s1");
             string[] mapped =
             {
                 "frame", "input", "player_x", "player_y", "player_x_speed",
@@ -417,7 +422,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             for (int demo = 0; demo < Directories.Length; demo++)
             {
                 string[] oldLines = File.ReadAllLines(Path.Combine(
-                    predecessorRoot, Directories[demo], "physics.csv"));
+                    PredecessorRoot, Directories[demo], "physics.csv"));
                 string candidatePath = Path.Combine(candidateRoot,
                     CandidateDirectories[demo], "physics.csv.gz");
                 string[] newLines = ReadGzipLines(candidatePath);

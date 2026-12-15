@@ -26,8 +26,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "S2 standalone special-stage observer enforces one pass per sample",
                 EnforcesOnePassPerSample));
             tests.Add(new TestMain.TestCase(
-                "S2 standalone special-stage runner includes first mode frame and stops on exit",
-                IncludesFirstModeFrameAndStopsOnExit));
+                "S2 standalone special-stage runner arms on entry and stops on exit",
+                ArmsOnEntryAndStopsOnExit));
             tests.Add(new TestMain.TestCase(
                 "S2 special-stage publication rejects scratch legacy"
                 + " audit omission",
@@ -89,7 +89,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             }
         }
 
-        private static void IncludesFirstModeFrameAndStopsOnExit()
+        private static void ArmsOnEntryAndStopsOnExit()
         {
             WithMovie(new[]
             {
@@ -116,6 +116,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                         S2DynamicArtObserverTests.CreateRom());
                 AssertEx.Equal(2, result.Bk2FrameOffset);
                 AssertEx.Equal(2, result.TraceFrameCount);
+                AssertEx.Equal(5, host.CompletedFrame);
                 string[] rows = physics.ToString().Split(
                     new[] { "\r\n" },
                     StringSplitOptions.None);
@@ -270,7 +271,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             private readonly byte[] ram = new byte[0x10000];
 
             public int CompletedFrame { get; private set; }
-            public bool IsLagged { get { return CompletedFrame == 3; } }
+            public bool IsLagged { get { return CompletedFrame == 4; } }
             public int LagCount { get { return IsLagged ? 1 : 0; } }
             public uint ReadCpuRegister(string name)
             {
@@ -286,7 +287,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
             public void Advance()
             {
                 CompletedFrame++;
-                ram[0xF600] = CompletedFrame >= 2 && CompletedFrame <= 3
+                // Frame 2 arms the observer. Frames 3 and 4 consume movie
+                // inputs 2 and 3, respectively. Frame 5 ends the segment.
+                ram[0xF600] = CompletedFrame >= 2 && CompletedFrame <= 4
                     ? (byte)0x10 : (byte)0x0C;
             }
             public byte ReadMainRamByte(int offset) { return ram[offset]; }

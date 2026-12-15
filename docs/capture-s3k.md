@@ -138,8 +138,21 @@ The pre-trace seeded bootstrap is excluded: fresh-load hooks arm after the first
 represented row, and the first represented fresh load has ordinal one.
 Competition rejection remains active before that boundary too.
 Unsupported ordinary interrupts or unproved initial-object
-service placements fail capture. Gumball's after-seed and Slots' placement
-cuts are source-derived. A between-callback interruption can also commute to
+service placements fail capture. Gumball's first object operation ends at
+the clock read in `Obj_GumballMachine` (`sonic3k.asm:127458-127466`).
+A dry service in its `SetUp_ObjAttributes` call stays before that read.
+The recorder checks dispatch, live slot, loop position, nested returns
+and the instruction boundaries on either side of the read. A wet service
+in the same setup or a missing read aborts capture.
+For a service after the read, the interrupted machine must still be creating
+its children. The saved return path must run through `CreateChild1_Normal`
+or its nested `AllocateObjectAfterCurrent` call into the same live reader.
+The recorder checks every later dispatched target, including newly placed
+children. A callback that uses the RNG cannot precede a pending clock read.
+Separate checks cover the wet palette copy and dry cuts in the snake-block
+collision, shield and dust routines. Each check validates the interrupted
+work and its callers before admitting a service.
+A between-callback interruption can also commute to
 completed object work only when the saved loop boundary is valid and every
 subsequent actual callback, including new children, has a reviewed independent
 closure. Unknown callbacks abort the entire staged capture; CPU/slot observations
@@ -159,13 +172,25 @@ Cold bootstrap and ordinary gaps emit nothing,
 and structural rows retain their sole per-segment completion record. An enabled
 capture with no eligible completions publishes an empty companion.
 
-Both dedicated companions convert the owning host's completed advance count
+The same option writes `special_stage_initialization_timing.jsonl`. Each
+special-stage visit has its own ordinal in a sequence independent of Level.
+The observer arms on the final white-out interrupt and the start of masked
+setup. It retains the unserviced rows until the ROM selects a board. The
+fingerprint includes the setup code, selected board, bank and player mode.
+Only the fingerprint enters the stream. The `special_stage_setup` phase
+resumes on the first routine-`$1C` request. The request and wait entry
+must share a row. On the next row, `special_stage_entry_tail` must observe
+completion of the requested service, any additional routine-zero service
+and the return to the caller. An interrupted capture or an unsupported
+order aborts the staging transaction.
+
+All three companions convert the owning host's completed advance count
 `N` to absolute input row `N-1`. For the same completion the old interstitial
 `bk2_frame` retains `N`; its integer must never be copied as `raw_frame`.
 The old `hardware_timing_interstitial.jsonl` bytes and provenance-only frame
-positions remain unchanged. They are not repurposed as readiness input. Both
-new companions share the staging transaction and incomplete-load rejection.
-Both initialization companions are gzip-compressed whenever compression is
+positions remain unchanged. They are not repurposed as readiness input.
+All three companions share the staging transaction and incomplete-load rejection.
+All three are gzip-compressed whenever compression is
 enabled, including empty or tiny output below the ordinary payload threshold.
 `--no-compress` remains available for diagnostics; use `--compress-threshold 0`
 when all other small trace payloads must also be compressed. This capability is under qualification;

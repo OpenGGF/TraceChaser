@@ -419,6 +419,54 @@ class ValidateTraceV5Tests(unittest.TestCase):
             result.stderr,
         )
 
+    def test_block_lookup_hold_requires_the_audited_return_and_held_gameplay_clock(self) -> None:
+        fixture = self.write_fixture("s3k", "complete_run")
+        metadata = fixture / "metadata.json"
+        metadata.write_text(json.dumps({**json.loads(metadata.read_text()), "trace_frame_count": 3}))
+        for pc, held, error in (
+                (0x4EA5E, 1, None),
+                (0x4EA60, 1, "invalid LevelLoop module-hold evidence"),
+                (0x4EA5E, 2, "invalid LevelLoop module-hold clocks")):
+            with self.subTest(pc=hex(pc), held=held):
+                (fixture / "physics.csv").write_text(
+                    "frame,gameplay_frame_counter,vblank_counter,lag_counter" + ",column" * 38 + "\n"
+                    + "".join(row + ",0" * 38 + "\n" for row in ("0,0,1,0", "1,1,2,0", f"2,{held},3,1")))
+                (fixture / "hardware_timing.jsonl").write_text(json.dumps({
+                    "event": "s3k_level_loop_module_hold", "raw_frame": 2, "vint_return_pc": pc,
+                }) + "\n")
+
+                result = self.validate()
+
+                if error is None:
+                    self.assertEqual(0, result.returncode, result.stderr)
+                else:
+                    self.assertNotEqual(0, result.returncode)
+                    self.assertIn(error, result.stderr)
+
+    def test_compressed_interstitial_checks_identity_and_rejects_ambiguous_payloads(self) -> None:
+        self.write_fixture("s3k", "complete_run")
+        self.write_manifest({"game": "s3k", "segments": [
+            {"dir": "fixture", "kind": "level", "bk2_frame_offset": 20, "trace_frame_count": 2},
+        ]})
+        event = self.interstitial_event(after_segment_index=-1, after_segment=None, ordinal=0)
+        path = self.root / "hardware_timing_interstitial.jsonl"
+        row = json.dumps(event, separators=(",", ":")) + "\n"
+        self.write_payload(path, row, compressed=True)
+        success = self.validate()
+        self.assertEqual(0, success.returncode, success.stderr)
+
+        self.write_payload(path, row * 2, compressed=True)
+        duplicate = self.validate()
+        self.assertNotEqual(0, duplicate.returncode)
+        self.assertIn("repeats identity kos_module_queue#0", duplicate.stderr)
+        self.assertIn("ordinal must increase per kind", duplicate.stderr)
+
+        self.write_payload(path, row, compressed=True)
+        self.write_interstitial([event])
+        ambiguous = self.validate()
+        self.assertNotEqual(0, ambiguous.returncode)
+        self.assertIn("both plain and gzipped hardware_timing_interstitial.jsonl", ambiguous.stderr)
+
     def test_rejects_per_segment_fields_in_interstitial_timing(self) -> None:
         self.write_fixture("s3k", "complete_run")
         self.write_manifest({})

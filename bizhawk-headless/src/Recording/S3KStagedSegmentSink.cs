@@ -38,6 +38,7 @@ namespace OpenGGF.BizHawk.Headless
         private NoReplacePublisher.StagedStream interstitial;
         private NoReplacePublisher.StagedStream initialization;
         private NoReplacePublisher.StagedStream initializationHardware;
+        private NoReplacePublisher.StagedStream specialInitialization;
         private string dirToken;
 
         internal S3KStagedSegmentSink(
@@ -147,8 +148,16 @@ namespace OpenGGF.BizHawk.Headless
             return initializationHardware.Writer;
         }
 
+        public TextWriter OpenSpecialInitializationTimingStream()
+        {
+            if (specialInitialization != null) throw new InvalidOperationException("SpecialStage timing stream already opened");
+            specialInitialization = session.OpenFile(S3kSpecialStageInitializationObserver.FileName);
+            return specialInitialization.Writer;
+        }
+
         public void CompleteRunFiles()
         {
+            if (specialInitialization != null) { specialInitialization.Complete(); specialInitialization = null; }
             if (initialization != null) { initialization.Complete(); initialization = null; }
             if (initializationHardware != null) { initializationHardware.Complete(); initializationHardware = null; }
             if (interstitial != null)
@@ -172,6 +181,7 @@ namespace OpenGGF.BizHawk.Headless
         {
             if (initialization != null) { initialization.Dispose(); initialization = null; }
             if (initializationHardware != null) { initializationHardware.Dispose(); initializationHardware = null; }
+            if (specialInitialization != null) { specialInitialization.Dispose(); specialInitialization = null; }
             if (physics != null)
             {
                 physics.Dispose();

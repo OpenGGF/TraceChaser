@@ -78,6 +78,8 @@ namespace OpenGGF.BizHawk.Headless
         private long nextOrdinal;
         private long nextDirectOrdinal;
         private byte priorModulesLeft;
+        private uint priorModuleSource;
+        private ushort priorModuleDestination;
         private ushort? priorLevelFrameCounter;
         private byte? priorGameMode;
         private bool moduleResetClearPending;
@@ -156,6 +158,8 @@ namespace OpenGGF.BizHawk.Headless
             nextOrdinal = 0;
             nextDirectOrdinal = 0;
             priorModulesLeft = 0;
+            priorModuleSource = 0;
+            priorModuleDestination = 0;
             priorLevelFrameCounter = null;
             priorGameMode = null;
             moduleResetClearPending = false;
@@ -348,6 +352,10 @@ namespace OpenGGF.BizHawk.Headless
                 ReconcileQueue(host, physicalCount);
             }
             priorModulesLeft = modulesLeft;
+            priorModuleSource = physicalCount == 0
+                ? 0u : S3KRam.U32(host, S3KRam.KosModuleSource);
+            priorModuleDestination = physicalCount == 0
+                ? (ushort)0 : S3KRam.U16(host, S3KRam.KosModuleDestination);
             priorLevelFrameCounter = levelFrameCounter;
             priorGameMode = gameMode;
         }
@@ -381,9 +389,17 @@ namespace OpenGGF.BizHawk.Headless
                     || (S3KRam.IsLevelFamilyMode(priorGameMode.Value)
                         && (priorGameMode.Value & 0x80) != 0));
             bool lostPhysicalHead = physicalCount < queue.Count;
+            // Queue_Kos_Module can submit the same archive and destination
+            // twice. Matching the next canonical header then proves nothing
+            // by itself. A shift with refill must change the physical head
+            // or a retained waiting slot. A pure append changes neither.
             bool shiftedToNext = physicalCount != 0
                 && queue.Count >= 2
-                && ActiveEntryMatches(host, queue[1]);
+                && ActiveEntryMatches(host, queue[1])
+                && (modulesLeft != priorModulesLeft
+                    || S3KRam.U32(host, S3KRam.KosModuleSource) != priorModuleSource
+                    || S3KRam.U16(host, S3KRam.KosModuleDestination) != priorModuleDestination
+                    || FirstChangedWaitingModule(host, physicalCount) >= 0);
             bool headChanged = lostPhysicalHead || shiftedToNext;
             if (levelResetObservation)
             {
@@ -1248,7 +1264,7 @@ namespace OpenGGF.BizHawk.Headless
             }
         }
 
-        private void ReconcileQueue(IGpgxHost host, int physicalCount)
+        private int FirstChangedWaitingModule(IGpgxHost host, int physicalCount)
         {
             int retained = Math.Min(queue.Count, physicalCount);
             for (int index = 1; index < retained; index++)
@@ -1261,10 +1277,20 @@ namespace OpenGGF.BizHawk.Headless
                 if (source != existing.Source
                     || destination != existing.Destination)
                 {
-                    throw new InvalidDataException(
-                        "Kos module FIFO changed without retiring its"
-                        + " mirrored head at entry " + index + ".");
+                    return index;
                 }
+            }
+            return -1;
+        }
+
+        private void ReconcileQueue(IGpgxHost host, int physicalCount)
+        {
+            int changed = FirstChangedWaitingModule(host, physicalCount);
+            if (changed >= 0)
+            {
+                throw new InvalidDataException(
+                    "Kos module FIFO changed without retiring its"
+                    + " mirrored head at entry " + changed + ".");
             }
 
             if (physicalCount < queue.Count)

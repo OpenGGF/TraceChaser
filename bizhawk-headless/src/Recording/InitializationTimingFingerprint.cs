@@ -52,13 +52,20 @@ namespace OpenGGF.BizHawk.Headless
             }, new[] { (int)cut });
         }
 
+        internal static void RequirePhase(string phase)
+        {
+            if (phase != "display_clear" && phase != "level_data_decode"
+                && phase != "level_setup" && phase != "initial_placement"
+                && phase != "initial_objects" && phase != "initial_presentation"
+                && phase != "special_stage_setup" && phase != "special_stage_entry_tail")
+                throw new ArgumentException("unsupported initialization phase", "phase");
+        }
+
         public static string Compute(byte[] rom, string phase,
             IList<RegionSelection> regions, IList<int> recipeChoices)
         {
             if (rom == null || regions == null || recipeChoices == null) throw new ArgumentNullException();
-            if (phase != "display_clear" && phase != "level_data_decode"
-                && phase != "level_setup" && phase != "initial_placement" && phase != "initial_objects" && phase != "initial_presentation")
-                throw new ArgumentException("unsupported initialization phase", "phase");
+            RequirePhase(phase);
             using (var payload = new MemoryStream())
             using (SHA256 sha = SHA256.Create())
             {

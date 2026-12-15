@@ -30,30 +30,38 @@ namespace OpenGGF.BizHawk.Headless
                 return frameLoadOrdinal;
             }
         }
-        private bool initialServiceCutOpen;
+        private uint? clockReaderCreatingChildren;
         private bool presentationServiceCutOpen;
+        private readonly byte[] normalPalette = new byte[0x80];
+        private bool normalPaletteCaptured;
         private bool validateRemainingObjectCallbacks;
         private bool dryObjectTailCut;
         // A dry cut before a pending initial clock read stays in the current
-        // initial_objects operation until that reader is dispatched.
+        // initial_objects operation until the instruction that performs it.
         private bool validatePreClockReadCallbacks;
         private bool initialClockReadSplit;
+        private uint? pendingClockReader;
         private string lastObjectTailDiagnostic = "no object-tail callback observed";
 
         public S3kInitializationTimingObserver(IGpgxHost host, byte[] rom, Func<string, string> fingerprint)
             : this(host, rom, fingerprint, () => true) { }
 
-        public S3kInitializationTimingObserver(IGpgxHost host, byte[] rom, Func<string, string> fingerprint,
-            Func<bool> representedRunStarted)
+        internal static void RequireLockedOn(byte[] rom)
         {
-            if (host == null || rom == null || fingerprint == null || representedRunStarted == null)
-                throw new ArgumentNullException();
             using (SHA1 sha = SHA1.Create())
             {
                 string identity = BitConverter.ToString(sha.ComputeHash(rom)).Replace("-", "");
                 if (identity != "CFBF98C36C776677290A872547AC47C53D2761D6")
                     throw new InvalidDataException("unsupported initialization hook ROM identity");
             }
+        }
+
+        public S3kInitializationTimingObserver(IGpgxHost host, byte[] rom, Func<string, string> fingerprint,
+            Func<bool> representedRunStarted)
+        {
+            if (host == null || rom == null || fingerprint == null || representedRunStarted == null)
+                throw new ArgumentNullException();
+            RequireLockedOn(rom);
             this.fingerprint = fingerprint;
             try
             {
@@ -82,7 +90,7 @@ namespace OpenGGF.BizHawk.Headless
                 Register(host, 0x632C, () => Transition("level_data_decode", "level_setup"));
                 Register(host, 0x6468, () => {
                     if (!loading) return;
-                    initialServiceCutOpen = false;
+                    clockReaderCreatingChildren = null;
                     validateRemainingObjectCallbacks = false;
                     dryObjectTailCut = false;
                     validatePreClockReadCallbacks = false;
@@ -94,17 +102,31 @@ namespace OpenGGF.BizHawk.Headless
                 Register(host, 0x647E, () => {
                     if (!loading) return;
                     Transition("initial_placement", "initial_objects");
-                    initialServiceCutOpen = false;
                 });
-                // Obj_GumballMachine: callback AFTER move VInt->RNG completes.
+                // Obj_GumballMachine calls SetUp_ObjAttributes before its
+                // clock read (sonic3k.asm:127458-127466). A dry interrupt in
+                // that call still precedes the read. End the first operation
+                // just before move.l (V_int_run_count).w,(RNG_seed).w.
+                Register(host, 0x60C7A, () => {
+                    if (events.ActivePhase != "initial_objects") return;
+                    RequireClockReader(host, false);
+                    Transition("initial_objects", "initial_objects");
+                    initialClockReadSplit = true;
+                    validatePreClockReadCallbacks = false;
+                });
                 Register(host, 0x60C80, () => {
-                    if (events.ActivePhase == "initial_objects") initialServiceCutOpen = true;
+                    if (events.ActivePhase != "initial_objects") return;
+                    RequireClockReader(host, true);
+                    clockReaderCreatingChildren = pendingClockReader;
+                    pendingClockReader = null;
                 });
                 // sub_1AAFC's post-callback boundary precedes LEA/DBF.
                 // If every remaining entry is empty, all object callbacks have
                 // finished. Only the clock/RNG-free empty scan remains before
                 // Render_Sprites, so its interrupts belong to presentation.
                 Register(host, 0x1AB04, () => {
+                    RequireReaderReturned(host);
+                    clockReaderCreatingChildren = null;
                     if (events.ActivePhase == "initial_objects" && RemainingObjectTailIsEmpty(host)) {
                         RequireNoPendingClockRead(host);
                         Transition("initial_objects", "initial_presentation");
@@ -114,15 +136,11 @@ namespace OpenGGF.BizHawk.Headless
                 // Reference execute hook immediately before JSR (a1). Validate
                 // actual later dispatches, including newly allocated children.
                 Register(host, 0x1AB02, () => {
-                    // The first dispatch of a reviewed clock reader ends the
-                    // current initial_objects operation. Production prepares
-                    // the same read as its own operation, so every load with
-                    // such a reader records the boundary, cut or no cut.
+                    RequireReaderReturned(host);
+                    clockReaderCreatingChildren = null;
                     if (loading && events.ActivePhase == "initial_objects" && !initialClockReadSplit
                         && IsReviewedInitialClockReader(SampleObjectDispatch(host))) {
-                        Transition("initial_objects", "initial_objects");
-                        initialClockReadSplit = true;
-                        validatePreClockReadCallbacks = false;
+                        pendingClockReader = ((ICpuRegisterReader)host).ReadCpuRegister("M68K A0");
                         return;
                     }
                     if (validateRemainingObjectCallbacks || validatePreClockReadCallbacks)
@@ -137,6 +155,10 @@ namespace OpenGGF.BizHawk.Headless
                         throw new InvalidOperationException("initial rendering has wrong phase");
                     presentationServiceCutOpen = true;
                     validateRemainingObjectCallbacks = false;
+                    normalPaletteCaptured = CanPublishNormalPalette(host);
+                    if (normalPaletteCaptured)
+                        for (int i = 0; i < normalPalette.Length; i++)
+                            normalPalette[i] = host.ReadMainRamByte(0xFC00 + i);
                 });
                 Register(host, 0x648A, () => {
                     if (events.ActivePhase == "initial_presentation") presentationServiceCutOpen = false;
@@ -153,15 +175,18 @@ namespace OpenGGF.BizHawk.Headless
                         events.ObserveOrdinaryInterrupt();
                 });
                 Register(host, 0x608, () => {
-                    if (events.ActivePhase == "initial_objects" && !initialServiceCutOpen) {
+                    if (events.ActivePhase == "initial_objects") {
                         if (!IsReviewedObjectTailCut(host))
                             throw new InvalidOperationException("unsupported initial-object interrupt placement at BK2 row "
                                 + host.CompletedFrame + "; " + lastObjectTailDiagnostic);
-                        if (!initialClockReadSplit && dryObjectTailCut && host.ReadMainRamByte(0xF730) == 0
-                            && RemainingTailHasClockReader(host)) {
-                            // A later callback reads V_int_run_count or RNG_seed.
-                            // This service stays before that read: it commutes
-                            // only up to the reader's dispatch, and every
+                        if (initialClockReadSplit) {
+                            // Still inside the same reader's child creation. Keep
+                            // the service in the second object operation and
+                            // validate every later dispatch, including new children.
+                            validateRemainingObjectCallbacks = true;
+                        } else if (dryObjectTailCut && host.ReadMainRamByte(0xF730) == 0
+                            && (pendingClockReader.HasValue || RemainingTailHasClockReader(host))) {
+                            // This service stays before the pending read. Every
                             // callback dispatched before it must be reviewed
                             // clock/RNG-free under the dry VInt_0 (sonic3k.asm:633-670).
                             validatePreClockReadCallbacks = true;
@@ -261,6 +286,10 @@ namespace OpenGGF.BizHawk.Headless
             const uint AddToDmaQueue = 0x1526;
             const uint SkimDmaReturn = 0x3852E;
             const uint SkimMain = 0x384B2;
+            const uint SolidObjectFullCheckPlayerTwo = 0x1DC66;
+            const uint AnimationFrameRead = 0x1AC12;
+            const uint AnimationSetFacing = 0x1AC2E;
+            const uint LightningShieldCheckBlank = 0x19740;
             const uint CallbackReturn = 0x1AB04;
             const uint ResetPlayerHistoryLoop = 0x10DF4;
             const uint DashDustInit = 0x18B54;
@@ -276,15 +305,20 @@ namespace OpenGGF.BizHawk.Headless
             const uint KnucklesInitAdvanced = 0x164AE;
             const uint KnucklesInitEnd = 0x1656C;
             bool knucklesInit = pc >= KnucklesInitAdvanced && pc < KnucklesInitEnd;
-            bool bumperAttributes = pc >= 0x84038 && pc < 0x84060;
+            // Only instruction boundaries in SetUp_ObjAttributes
+            // (sonic3k.asm:176992-177009), including RTS.
+            bool attributes = (pc >= 0x84038 && pc <= 0x84054 && (pc & 3) == 0)
+                || pc == 0x8405A || pc == 0x8405E;
             if (!betweenCallbacks) {
                 lastObjectTailDiagnostic += " return=" + RamLong(host, stack + 66).ToString("X6")
                     + " parent=" + RamLong(host, stack + 70).ToString("X6");
             }
-            if (!betweenCallbacks && pc != AddToDmaQueue
+            if (!initialClockReadSplit && !betweenCallbacks && pc != AddToDmaQueue
                 && pc != ResetPlayerHistoryLoop && pc != DashDustInit
                 && pc != TriangleBumperSetUp && !onScreenTest && !knucklesInit
-                && !bumperAttributes) return false;
+                && !attributes && pc != SolidObjectFullCheckPlayerTwo
+                && pc != AnimationFrameRead && pc != AnimationSetFacing
+                && pc != LightningShieldCheckBlank) return false;
             if ((pointer & 0xFFFF0000) != 0xFFFF0000
                 && (pointer & 0xFFFF0000) != 0x00FF0000) return false;
             int current = (int)(pointer & 0xFFFF);
@@ -295,6 +329,38 @@ namespace OpenGGF.BizHawk.Headless
             int remaining = (end - current) / S3KRam.ObjectSlotSize;
             if (pc != 0x1AB08) remaining--;
             if (remaining < 0 || count != (uint)remaining) return false;
+            if (initialClockReadSplit) {
+                // Obj_GumballMachine calls CreateChild1_Normal with the
+                // seven-entry ChildObjDat_613F8 after seeding the RNG. Only
+                // admit the reviewed allocation loop and child writes in that
+                // invocation (sonic3k.asm:127466-127481,128208-128223,
+                // 177015-177045,37957-37971). A dry VInt_0 touches none of
+                // their inputs. No other saved PC inherits this proof.
+                bool allocator = pc == 0x1BB0A || pc == 0x1BB0E || pc == 0x1BB10;
+                int caller = stack + (allocator ? 70 : 66);
+                uint child = RamLong(host, stack + 40);
+                dryObjectTailCut = pointer == clockReaderCreatingChildren
+                    && RamLong(host, current) == 0x60CB8
+                    && (allocator ? RamLong(host, stack + 66) == 0x8406A : pc == 0x8406C || pc == 0x840A6)
+                    && child >= 0x613FA && child <= 0x61424 && (child - 0x613FA) % 6 == 0
+                    && RamLong(host, caller) == 0x60CB8 && RamLong(host, caller + 4) == CallbackReturn
+                    && RamLong(host, caller + 8) == 0x6484
+                    && host.ReadMainRamByte(0xF730) == 0 && S3KRam.U16(host, 0xFFE8) == 0;
+                return dryObjectTailCut;
+            }
+            if (pendingClockReader.HasValue) {
+                // Same live slot and nested returns as the observed dispatch.
+                // Its setup prefix only installs ROM attributes and local
+                // state. A dry VInt_0 cannot publish or consume those writes.
+                dryObjectTailCut = !initialClockReadSplit && attributes
+                    && pointer == pendingClockReader.Value
+                    && IsReviewedInitialClockReader(RamLong(host, current))
+                    && RamLong(host, stack + 66) == 0x60C60
+                    && RamLong(host, stack + 70) == CallbackReturn
+                    && RamLong(host, stack + 74) == 0x6484
+                    && host.ReadMainRamByte(0xF730) == 0;
+                return dryObjectTailCut;
+            }
             if (betweenCallbacks) {
                 // VInt_0_NoWater does not change the inputs to the reviewed dry
                 // callbacks or drain their queued art (sonic3k.asm:633-670).
@@ -314,6 +380,57 @@ namespace OpenGGF.BizHawk.Headless
             uint callerReturnPc = RamLong(host, stack + 70);
             uint objectRoutine = RamLong(host, current);
             lastObjectTailDiagnostic += " object=" + objectRoutine.ToString("X6");
+            if (pc == AnimationFrameRead || pc == AnimationSetFacing || pc == LightningShieldCheckBlank) {
+                // Animate_Sprite (sonic3k.asm:36197-36226), during the first
+                // dry shield or dust animation. The suffix updates the local
+                // mapping and queues art before Draw_Sprite. Neither PLCLoad_Shields
+                // nor DashDust_Load_DPLC reads the VInt or RNG clocks, and
+                // VInt_0_NoWater cannot service their DMA requests outside
+                // Competition mode (34980-35010,34180-34215,633-670).
+                if (host.ReadMainRamByte(0xF730) != 0 || S3KRam.U16(host, 0xFFE8) != 0
+                    || RamLong(host, stack + 40) != 0xFFFFB000
+                    || S3KRam.U16(host, current + 0x42) != S3KRam.PlayerBase
+                    || (host.ReadMainRamByte(S3KRam.PlayerBase + 0x2A) & 0x40) != 0
+                    || host.ReadMainRamByte(current + 0x20) != 0
+                    || host.ReadMainRamByte(current + 0x23) != 0) return false;
+                if (pc == LightningShieldCheckBlank) {
+                    // Obj_LightningShield_Main (sonic3k.asm:34773-34813)
+                    // before cmpi.b #$1C,anim(a2). Require P1's normal,
+                    // newly installed shield. The suffix follows P1, takes
+                    // the normal animation and draws. Exclude destruction,
+                    // palette flashes and spark creation.
+                    dryObjectTailCut = objectRoutine == 0x19732
+                        && returnPc == CallbackReturn && callerReturnPc == 0x6484
+                        && (host.ReadMainRamByte(S3KRam.PlayerBase + 0x2B) & 0x73) == 0x21
+                        && host.ReadMainRamByte(S3KRam.PlayerBase + 0x20) != 0x1C
+                        && host.ReadMainRamByte(current + 0x21) == 1
+                        && host.ReadMainRamByte(current + 0x24) == 0;
+                    return dryObjectTailCut;
+                }
+                if (callerReturnPc != CallbackReturn || RamLong(host, stack + 74) != 0x6484) return false;
+                // Obj_FireShield_Main's first normal script and loc_18C94's
+                // first dust script (34718-34729,34104-34109). Check A1 after
+                // Animate_Sprite has resolved the corresponding table offset.
+                uint script = RamLong(host, stack + 36);
+                dryObjectTailCut = pc == AnimationFrameRead
+                    ? objectRoutine == 0x19602 && returnPc == 0x19672 && script == 0x19A06
+                    : objectRoutine == 0x18B3E && returnPc == 0x18CA0 && script == 0x18DCA;
+                return dryObjectTailCut;
+            }
+            if (pc == SolidObjectFullCheckPlayerTwo) {
+                // SolidObjectFull (sonic3k.asm:41045-41054) has finished P1
+                // and restored D1-D4. With P2 inactive, only the return and
+                // HCZSnakeBlocks_Main's range check, draw or deletion remain
+                // (50939-50964). These use neither the clock nor RNG and do
+                // not touch the palette or H-int command. Keep checking each
+                // later dispatch, including children allocated in this pass.
+                dryObjectTailCut = false;
+                return objectRoutine == 0x25724 && returnPc == 0x25744
+                    && callerReturnPc == CallbackReturn && RamLong(host, stack + 74) == 0x6484
+                    && RamLong(host, stack + 36) == 0xFFFFB000
+                    && (host.ReadMainRamByte(S3KRam.PlayerBase + S3KRam.ObjectSlotSize + 4) & 0x80) == 0
+                    && CanPublishNormalPalette(host);
+            }
             if (onScreenTest) {
                 // Sprite_OnScreen_Test (sonic3k.asm:37302-37319) reads x_pos and
                 // Camera_X_pos_coarse_back, then tail-branches to Draw_Sprite or
@@ -371,7 +488,7 @@ namespace OpenGGF.BizHawk.Headless
                 dryObjectTailCut = admitted && host.ReadMainRamByte(0xF730) == 0;
                 return admitted;
             }
-            if (bumperAttributes) {
+            if (attributes) {
                 // Inside SetUp_ObjAttributes (sonic3k.asm:176992-177009), called
                 // by Obj_GumballTriangleBumper's init (127693-127695) and
                 // returning to $60F38. It copies ROM attributes, sets the
@@ -398,6 +515,39 @@ namespace OpenGGF.BizHawk.Headless
                 && objectRoutine == SkimMain;
         }
 
+        // VInt_0_Level (sonic3k.asm:606-631) publishes the normal palette
+        // only when water is present but does not cover the screen. Require
+        // the disabled line counter and no deferred H-int work at both cuts.
+        private static bool CanPublishNormalPalette(IGpgxHost host)
+        {
+            return (host.ReadMainRamByte(0xF600) & 0x7F) == 0x0C
+                && host.ReadMainRamByte(0xF730) != 0
+                && S3KRam.U16(host, 0xF64E) == 0
+                && S3KRam.U16(host, 0xF624) == 0x8AFF
+                && S3KRam.U16(host, 0xFFE8) == 0
+                && host.ReadMainRamByte(0xF62A) == 0;
+        }
+
+        private bool IsReviewedWaterCopy(IGpgxHost host, int stack)
+        {
+            // LoadWaterPalette -> LoadPalette2 (sonic3k.asm:7888-7890,
+            // 9889-9899,5383-5396). At DBF the postincremented A3 and
+            // remaining D7 longs must finish exactly at Water_palette_end.
+            // The animation and copy read neither clock nor RNG and VInt_0
+            // never drains their art queue. Compare every byte it publishes
+            // with presentation entry, without exporting palette or CPU data.
+            if (!normalPaletteCaptured || !CanPublishNormalPalette(host)
+                || RamLong(host, stack + 66) != 0x7A06
+                || RamLong(host, stack + 70) != 0x649A) return false;
+            uint cursor = RamLong(host, stack + 44);
+            uint remaining = RamLong(host, stack + 28) & 0xFFFF;
+            if (cursor < 0xFFFFF084 || cursor > 0xFFFFF100
+                || 0xFFFFF100 - cursor != 4 * remaining) return false;
+            for (int i = 0; i < normalPalette.Length; i++)
+                if (host.ReadMainRamByte(0xFC00 + i) != normalPalette[i]) return false;
+            return true;
+        }
+
         private bool IsReviewedPostAnimationCut(IGpgxHost host)
         {
             var cpu = host as ICpuRegisterReader;
@@ -408,6 +558,8 @@ namespace OpenGGF.BizHawk.Headless
             int waterFlag = host.ReadMainRamByte(0xF730);
             lastObjectTailDiagnostic = "IRQ PC=" + pc.ToString("X6")
                 + " return=" + returnPc.ToString("X6") + " Water_flag=" + waterFlag;
+
+            if (pc == 0x3E08) return IsReviewedWaterCopy(host, stack);
 
             // PLCLoad_AnimalsAndExplosion tail-jumps to Load_PLC_Raw and
             // returns straight to loc_64DC (sonic3k.asm:7896-7907,
@@ -500,9 +652,12 @@ namespace OpenGGF.BizHawk.Headless
                     // (81657-81753,3024-3042), which depends only on RNG_seed.
                     // Dry non-competition VInt_0 (633-670) neither reads nor
                     // writes RNG_seed, polls inputs, or spends queued work.
-                    // Any allocated child still needs its own checked dispatch.
+                    // This commutation applies only after the last clock read.
+                    // A pending reader requires an RNG-free prefix. Any allocated
+                    // child still needs its own checked dispatch.
                     case 0x3DA00:
-                        return;
+                        if (!validatePreClockReadCallbacks) return;
+                        break;
                     // Obj_FireShield and Obj_LightningShield use the dry
                     // player's state, local animation and queued art. Lightning's
                     // spark velocities are literal (sonic3k.asm:34670-34726,
@@ -517,6 +672,15 @@ namespace OpenGGF.BizHawk.Headless
                     // queue a spring SFX (sonic3k.asm:127693-127760).
                     case 0x60F2E: case 0x60F3E:
                         return;
+                    // The machine's platform, dispenser, catch plane, rollers,
+                    // springs and sprite mask. First dispatches read player,
+                    // parent and local state only (sonic3k.asm:127544-127631,
+                    // 127764-127774,127791-127837,128208-128243). A dispense
+                    // that creates the RNG-reading $60EBA remains unsupported.
+                    case 0x60D58: case 0x60E4C: case 0x61044:
+                    case 0x60FFE: case 0x60DAC: case 0x610B6:
+                        if (initialClockReadSplit) return;
+                        break;
                     // Obj_ICZTeleporter's init allocates its beam after itself,
                     // sets Knuckles' control state and Target_palette words, then
                     // falls into its swing, camera-gated palette restore, solid
@@ -614,8 +778,26 @@ namespace OpenGGF.BizHawk.Headless
             return false;
         }
 
+        private void RequireClockReader(IGpgxHost host, bool afterRead)
+        {
+            var cpu = (ICpuRegisterReader)host;
+            int stack = (int)(cpu.ReadCpuRegister("M68K A7") & 0xFFFF);
+            uint pointer = cpu.ReadCpuRegister("M68K A0");
+            if (initialClockReadSplit != afterRead || pendingClockReader != pointer
+                || RamLong(host, (int)(pointer & 0xFFFF)) != 0x60CB8
+                || RamLong(host, stack) != 0x1AB04 || RamLong(host, stack + 4) != 0x6484)
+                throw new InvalidOperationException("unmatched initial clock reader at BK2 row " + host.CompletedFrame);
+        }
+
+        private void RequireReaderReturned(IGpgxHost host)
+        {
+            if (pendingClockReader.HasValue)
+                throw new InvalidOperationException("incomplete initial clock read at BK2 row " + host.CompletedFrame);
+        }
+
         private void RequireNoPendingClockRead(IGpgxHost host)
         {
+            RequireReaderReturned(host);
             // A service held before a clock read whose reader was never
             // dispatched (for example, deleted by an earlier callback) has no
             // matching production boundary.

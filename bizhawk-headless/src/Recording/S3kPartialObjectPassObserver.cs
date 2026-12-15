@@ -96,12 +96,12 @@ namespace OpenGGF.BizHawk.Headless
             previousRow = -1;
         }
 
-        // Reviewed callees of the pre-KosM body. Both cuts return to the
-        // same LevelLoop: Process_Sprites' slot step (sonic3k.asm:36024-36034)
-        // and ScreenEvents' palette-region search (112744-112748).
+        // Reviewed returns inside the pending LevelLoop body. The slot
+        // step, palette search and block mapping read all return before
+        // the module call (sonic3k.asm:36024-36034,112726-112748,102784-102796).
         private static bool IsAuditedModuleCut(uint pc)
         {
-            return pc == 0x1AB04 || pc == 0x5502C;
+            return pc == 0x1AB04 || pc == 0x5502C || pc == 0x4EA5E;
         }
 
         internal string ObserveLevelRow(int row, out string moduleHold)

@@ -221,7 +221,8 @@ namespace OpenGGF.BizHawk.Headless
             IS3KCompleteRunSegmentSink sink,
             bool loadQueueState = false,
             TextWriter initializationTiming = null,
-            TextWriter initializationHardwareTiming = null)
+            TextWriter initializationHardwareTiming = null,
+            TextWriter specialStageInitializationTiming = null)
         {
             if (movie == null)
             {
@@ -279,6 +280,8 @@ namespace OpenGGF.BizHawk.Headless
                 : new S3kInitializationTimingObserver(host, rom,
                     S3kInitializationTimingObserver.CreateFingerprintResolver(host, rom),
                     () => representedRunStarted))
+            using (var special = specialStageInitializationTiming == null ? null
+                : new S3kSpecialStageInitializationObserver(host, rom))
             using (var partialPass = S3kPartialObjectPassObserver.TryOpen(host, rom))
             using (IDisposable directSubmissionObserver =
                 host.RegisterExecuteCallback(
@@ -310,6 +313,8 @@ namespace OpenGGF.BizHawk.Headless
                         state.ObserveSpecialStageResultsBoundary();
                     }
                     S3KCompleteRunFrameAction action = segmenter.Step(host);
+                    if (special != null && host.CompletedFrame > 0)
+                        special.FlushFrame(host.CompletedFrame - 1, segmenter.SpecialStageDetourActive, specialStageInitializationTiming);
                     if (action == S3KCompleteRunFrameAction.LevelRow)
                     {
                         state.WriteLevelRow(
@@ -390,6 +395,7 @@ namespace OpenGGF.BizHawk.Headless
                             + "; expected " + advanced + ".");
                     }
                 }
+                if (special != null) special.VerifyComplete();
                 if (initialization != null) {
                     if (!representedRunStarted)
                         throw new InvalidOperationException("initialization timing has no represented run rows");

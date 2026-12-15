@@ -842,8 +842,8 @@ namespace OpenGGF.BizHawk.Headless
                 AddSubmission(ledger, edge.SubmissionDescriptor(), "envelopes");
                 return;
             }
-            Complete(
-                ledger, edge.TransferId, edge.Owner, edge.MappingFrame,
+            Retire(
+                ledger, edge.Phase, edge.TransferId, edge.Owner, edge.MappingFrame,
                 edge.SubmissionOrigin, edge.CallbackValidator, edge.Requests,
                 "completion without submission", "envelopes");
         }
@@ -857,8 +857,8 @@ namespace OpenGGF.BizHawk.Headless
                 AddSubmission(ledger, edge.SubmissionDescriptor(), "transitions");
                 return;
             }
-            Complete(
-                ledger, edge.TransferId, edge.Owner, edge.MappingFrame,
+            Retire(
+                ledger, edge.Phase, edge.TransferId, edge.Owner, edge.MappingFrame,
                 edge.SubmissionOrigin, edge.CallbackValidator, edge.Requests,
                 "completion without submission", "transitions");
         }
@@ -879,8 +879,9 @@ namespace OpenGGF.BizHawk.Headless
             ledger.Add(descriptor);
         }
 
-        private static void Complete(
+        private static void Retire(
             IList<DynamicArtTransferDescriptor> ledger,
+            DynamicArtTransferPhase phase,
             long transferId,
             string owner,
             int mappingFrame,
@@ -894,6 +895,12 @@ namespace OpenGGF.BizHawk.Headless
             {
                 DynamicArtTransferDescriptor descriptor = ledger[index];
                 if (descriptor.TransferId != transferId) continue;
+                // A clear retires the whole pending queue in submission order.
+                // A matching ID alone cannot justify skipping its head.
+                if (phase == DynamicArtTransferPhase.Discarded && index != 0)
+                {
+                    throw new ArgumentException("DMA discards must retire transfers in FIFO order", name);
+                }
                 if (descriptor.Owner != owner || descriptor.MappingFrame != mappingFrame
                     || descriptor.SubmissionOrigin != origin)
                 {

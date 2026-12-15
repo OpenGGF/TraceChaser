@@ -409,11 +409,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
         {
             byte[] rom = File.ReadAllBytes(
                 Environment.GetEnvironmentVariable("S1_ROM_PATH"));
-            string moviePath = Path.GetFullPath(Path.Combine(
-                AppDomain.CurrentDomain.BaseDirectory,
-                "..", "..", "..", "..",
-                "src", "test", "resources", "traces", "s1",
-                "ghz1_fullrun", "ghz1_fullrun.bk2"));
+            string moviePath = Path.Combine(
+                EndToEndTests.FixtureRoot, "s1",
+                "ghz1_fullrun", "ghz1_fullrun.bk2");
             Bk2Movie movie = Bk2Reader.Read(moviePath);
             int logicalFrame = 0;
             int submissions = 0;
@@ -458,11 +456,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
         {
             byte[] rom = File.ReadAllBytes(
                 Environment.GetEnvironmentVariable("S1_ROM_PATH"));
-            string moviePath = Path.GetFullPath(Path.Combine(
-                AppDomain.CurrentDomain.BaseDirectory,
-                "..", "..", "..", "..",
-                "src", "test", "resources", "traces", "s1", "runs",
-                "s1-ghz-maze-roundtrip", "s1-ghz-maze-roundtrip.bk2"));
+            string moviePath = Path.Combine(
+                EndToEndTests.FixtureRoot, "s1", "runs",
+                "s1-ghz-maze-roundtrip", "s1-ghz-maze-roundtrip.bk2");
             Bk2Movie movie = Bk2Reader.Read(moviePath);
             int logicalFrame = 0;
             int specialStageRows = 0;

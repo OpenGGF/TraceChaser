@@ -196,15 +196,11 @@ namespace OpenGGF.BizHawk.Headless.Tests
         private static void ValidatesCanonicalGhz1Archive()
         {
             string path = Path.Combine(
-                ResolveCanonicalFixtureRoot(
-                    Environment.GetEnvironmentVariable("TRACECHASER_TEST_FIXTURE_ROOT")),
+                EndToEndTests.FixtureRoot,
                 "s1",
                 "ghz1_fullrun",
                 "ghz1_fullrun.bk2");
-            Bk2Movie movie = Bk2Reader.Read(
-                path,
-                ResolveCanonicalFixtureRoot(
-                    Environment.GetEnvironmentVariable("TRACECHASER_TEST_FIXTURE_ROOT")));
+            Bk2Movie movie = Bk2Reader.Read(path, EndToEndTests.FixtureRoot);
             AssertEx.Equal(4806, movie.FrameCount);
             AssertEx.Equal(
                 4806,
@@ -249,8 +245,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             foreach (var expected in movies)
             {
                 string path = Path.Combine(
-                    ResolveCanonicalFixtureRoot(
-                        Environment.GetEnvironmentVariable("TRACECHASER_TEST_FIXTURE_ROOT")),
+                    EndToEndTests.FixtureRoot,
                     "s3k",
                     expected.Dir,
                     expected.File);
@@ -284,23 +279,6 @@ namespace OpenGGF.BizHawk.Headless.Tests
             AssertEx.Throws<DirectoryNotFoundException>(
                 () => Bk2Reader.Read("movie.bk2", missing),
                 "canonical fixture root is unavailable");
-        }
-
-        private static string ResolveCanonicalFixtureRoot(string configured)
-        {
-            if (string.IsNullOrWhiteSpace(configured) || !Path.IsPathRooted(configured))
-            {
-                throw new InvalidOperationException(
-                    "TRACECHASER_TEST_FIXTURE_ROOT must be an explicit absolute directory.");
-            }
-
-            string resolved = Path.GetFullPath(configured);
-            if (!Directory.Exists(resolved))
-            {
-                throw new InvalidOperationException(
-                    "TRACECHASER_TEST_FIXTURE_ROOT is unavailable: " + resolved);
-            }
-            return resolved;
         }
 
         private static void MapsPowerAndResetIndependently()
