@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Keep adjacent identical S3K Kosinski module submissions in their original
+  order while the head is busy. An unchanged queue previously produced a
+  spurious completion and shifted later ordinals.
+
 - Capture stock Sonic 2 REV01 initialization through the first object pass
   and sprite assembly. The recorder checks both player slots and preserves
   the order of map palette, background, sprite and animated-art work.

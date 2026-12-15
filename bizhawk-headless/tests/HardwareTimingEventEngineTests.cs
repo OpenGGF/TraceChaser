@@ -44,6 +44,15 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "HardwareTiming held level frame busy shift and append reconciles",
                 HeldLevelFrameBusyShiftAndAppendReconciles));
             tests.Add(new TestMain.TestCase(
+                "HardwareTiming adjacent identical modules require a physical head retirement",
+                IdenticalModulesKeepTheirOwnOrdinals));
+            tests.Add(new TestMain.TestCase(
+                "HardwareTiming identical busy modules shift only on a proven refill",
+                IdenticalBusyModulesShiftOnlyOnAProvenRefill));
+            tests.Add(new TestMain.TestCase(
+                "HardwareTiming identical archive restarts its first module on refill",
+                IdenticalArchiveRestartsItsFirstModuleOnRefill));
+            tests.Add(new TestMain.TestCase(
                 "HardwareTiming held level frame rejects multi-head loss",
                 HeldLevelFrameRejectsMultiHeadLoss));
             tests.Add(new TestMain.TestCase(
@@ -455,6 +464,112 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 + "\"submission_fingerprint\":\"" + fingerprint + "\"}\n",
                 writer.ToString());
 
+        }
+
+        private static void IdenticalModulesKeepTheirOwnOrdinals()
+        {
+            const int source = 0x100;
+            var host = NewHost();
+            var engine = new HardwareTimingEventEngine(RomWithSingleModule(source));
+            var writer = new StringWriter();
+            host.Ram[S3KRam.GameMode] = S3KRam.GameModeLevel;
+
+            // Both entries name the same archive and VRAM destination. The
+            // final direct child finishes while its parent is still busy.
+            StageActive(host, source, 0x4000, 0x81);
+            StageQueued(host, 1, source, 0x4000);
+            SetLevelFrame(host, 11);
+            engine.ObserveFrameEnd(0, host, writer);
+            SetLevelFrame(host, 12);
+            engine.ObserveFrameEnd(1, host, writer);
+            AssertEx.Equal(string.Empty, writer.ToString());
+
+            SetLevelFrame(host, 13);
+            StageActive(host, source, 0x4000, 0x01);
+            engine.ObserveFrameEnd(2, host, writer);
+            StageActive(host, source, 0x4000, 0x81);
+            engine.ObserveFrameEnd(3, host, writer);
+            StageEmpty(host);
+            engine.ObserveFrameEnd(4, host, writer);
+            string[] lines = writer.ToString().Split(
+                new[] {'\n'}, StringSplitOptions.RemoveEmptyEntries);
+            AssertEx.Equal(2, lines.Length);
+            AssertEx.Equal(true, lines[0].Contains("\"raw_frame\":2,"));
+            AssertEx.Equal(true, lines[0].Contains("\"ordinal\":0,"));
+            AssertEx.Equal(true, lines[1].Contains("\"raw_frame\":4,"));
+            AssertEx.Equal(true, lines[1].Contains("\"ordinal\":1,"));
+        }
+
+        private static void IdenticalBusyModulesShiftOnlyOnAProvenRefill()
+        {
+            const int source = 0x100;
+            const int tail = 0x120;
+            var host = NewHost();
+            var engine = new HardwareTimingEventEngine(RomWithSingleModules(source, tail));
+            var writer = new StringWriter();
+            host.Ram[S3KRam.GameMode] = S3KRam.GameModeLevel;
+            StageActive(host, source, 0x4000, 0x81);
+            StageQueued(host, 1, source, 0x4000);
+            engine.ObserveFrameEnd(0, host, writer);
+            // A new slot beyond the old tail does not retire either copy.
+            StageQueued(host, 2, tail, 0x6000);
+            engine.ObserveFrameEnd(1, host, writer);
+            AssertEx.Equal(string.Empty, writer.ToString());
+            // The identical head masks [A,A,B] -> [A,B,C]. Both the
+            // retained B and the new C must have their own lifecycle.
+            StageQueued(host, 1, tail, 0x6000);
+            StageQueued(host, 2, tail, 0x7000);
+            engine.ObserveFrameEnd(2, host, writer);
+            StageActive(host, tail, 0x6000, 0x01);
+            StageQueued(host, 1, tail, 0x7000);
+            engine.ObserveFrameEnd(3, host, writer);
+            host.Ram[S3KRam.KosModulesLeft] = 0x81;
+            engine.ObserveFrameEnd(4, host, writer);
+            StageActive(host, tail, 0x7000, 0x01);
+            engine.ObserveFrameEnd(5, host, writer);
+            host.Ram[S3KRam.KosModulesLeft] = 0x81;
+            engine.ObserveFrameEnd(6, host, writer);
+            StageEmpty(host);
+            engine.ObserveFrameEnd(7, host, writer);
+            string[] rows = writer.ToString().Split(
+                new[] {'\n'}, StringSplitOptions.RemoveEmptyEntries);
+            AssertEx.Equal(4, rows.Length);
+            int[] frames = {2, 3, 5, 7};
+            for (int i = 0; i < frames.Length; i++)
+            {
+                AssertEx.Equal(true, rows[i].Contains("\"raw_frame\":" + frames[i] + ","));
+                AssertEx.Equal(true, rows[i].Contains("\"ordinal\":" + i + ","));
+            }
+        }
+
+        private static void IdenticalArchiveRestartsItsFirstModuleOnRefill()
+        {
+            const int source = 0x100;
+            byte[] rom = RomWithSingleModule(source);
+            rom[source] = 0x10; // $1001 bytes, two module descriptors.
+            rom[source + 18] = 0x02;
+            var host = NewHost();
+            var engine = new HardwareTimingEventEngine(rom);
+            var writer = new StringWriter();
+            host.Ram[S3KRam.GameMode] = S3KRam.GameModeLevel;
+            StageActive(host, source, 0x4000, 0x82);
+            StageQueued(host, 1, source, 0x4000);
+            engine.ObserveFrameEnd(0, host, writer);
+            StageActive(host, source + 16, 0x5000, 0x81);
+            StageQueued(host, 1, source, 0x4000);
+            engine.ObserveFrameEnd(1, host, writer);
+            AssertEx.Equal(string.Empty, writer.ToString());
+            // The second copy now owns the active slot. A third copy
+            // hides the shift in the waiting slot, but the head restarted.
+            StageActive(host, source, 0x4000, 0x82);
+            StageQueued(host, 1, source, 0x4000);
+            engine.ObserveFrameEnd(2, host, writer);
+            engine.ObserveFrameEnd(3, host, writer);
+            string[] rows = writer.ToString().Split(
+                new[] {'\n'}, StringSplitOptions.RemoveEmptyEntries);
+            AssertEx.Equal(1, rows.Length);
+            AssertEx.Equal(true, rows[0].Contains("\"raw_frame\":2,"));
+            AssertEx.Equal(true, rows[0].Contains("\"ordinal\":0,"));
         }
 
         private static void HeldLevelFrameShiftAndAppendReconciles()

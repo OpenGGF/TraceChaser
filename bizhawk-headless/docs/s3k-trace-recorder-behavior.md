@@ -130,7 +130,14 @@ also append a new tail in that same interval, including leaving the shifted
 head's busy bit set; that is accepted only when the full shifted prefix and
 unchanged cardinality prove the retirement-plus-append transition. Per-module
 busy-bit falls, stale final-active state, multi-head loss, malformed shifts,
-and reset crossings cannot manufacture completion. This transition proves the
+and reset crossings cannot manufacture completion. If the first two entries
+are identical, the active source and destination can match both entries.
+A fixed-length shift must also change the observed module count, active
+source, active destination or a retained waiting slot. An append beyond
+the old tail alone cannot establish a retirement. The shifted prefix and
+cardinality checks still apply. A busy shift and refill that leaves every
+observed byte unchanged is indistinguishable from no movement, so the
+observer retains the existing ordinals. This transition proves the
 ROM's `Process_Kos_Module_Queue` owner, so the module retirement emits at
 `post_objects` even when `Level_frame_counter` is held. A duplicate counter
 without that transition remains VInt-only for other observations.
