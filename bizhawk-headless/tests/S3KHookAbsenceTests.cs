@@ -37,13 +37,11 @@ namespace OpenGGF.BizHawk.Headless.Tests
     /// is NOT uniform across them, so the split is asserted here rather
     /// than left implicit:
     ///
-    /// - (A) the seven <c>*_completerun</c> dirs and (C) the four
-    ///   <c>bonus_*</c> / <c>special_stage</c> dirs were captured with
-    ///   hooks OFF on 2026-07-23. They carry the lightweight capture_mode
-    ///   line, contain zero hook-driven events, and are the byte-exact
-    ///   differential target. The absence gate above is extended to all
-    ///   eleven of them, with per-fixture non-vacuous anchors including
-    ///   the complete-run-only game_paused_state family.
+    /// - (A) the seven <c>*_completerun</c> dirs and (C) the three bonus
+    ///   stages and special stage have hooks off. The four former
+    ///   standalone stages now live in the multibonus run. Gate the
+    ///   original row counts there, including game_paused_state for the
+    ///   levels and bonus stages and the queue audit for the special stage.
     /// - (B) <c>runs/s3-knux-multibonus-ss/</c> USED to be the one
     ///   committed set captured with hooks ON: four of its 25 segments —
     ///   hcz_2, hcz_6, mgz, mgz_3 — carried position_write /
@@ -164,7 +162,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
 
         /// <summary>
         /// (A) the seven complete-run level segments, (C) the three
-        /// standalone bonus segments and the standalone special stage, and
+        /// bonus segments and the first special stage in the run, and
         /// the four (B) run segments that were hook-bearing before the run
         /// was re-captured. Row counts and the AIZ skeleton count are the
         /// fixtures' own measured values.
@@ -178,9 +176,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
             Level("icz_completerun", "icz_completerun", 25393, 0),
             Level("lbz_completerun", "lbz_completerun", 46244, 0),
             Level("mhz_completerun", "mhz_completerun", 28156, 0),
-            Level("bonus_gumball", "bonus_gumball", 1430, 0),
-            Level("bonus_slots", "bonus_slots", 1200, 0),
-            Level("bonus_pachinko", "bonus_pachinko", 3051, 0),
+            Level("bonus_gumball", RunSegment("gumball"), 1430, 0),
+            Level("bonus_slots", RunSegment("slots"), 1200, 0),
+            Level("bonus_pachinko", RunSegment("pachinko"), 3051, 0),
             // The four (B) run segments that carried hook-driven families
             // before 63eccd290 re-captured the run with the hooks off.
             // Gating these four is what the deleted counter-gate's
@@ -193,7 +191,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             new CompleteRunFixture
             {
                 CaseName = "special_stage",
-                FixtureDirectoryName = "special_stage",
+                FixtureDirectoryName = RunSegment("ss"),
                 TraceFrameCount = 4630,
                 AizHandoffSkeletonCount = 0,
                 QueueOnlyAux = true,
@@ -230,20 +228,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
         private static void FixtureHasNoHookDrivenEvents(
             GatedFixture fixture)
         {
-            string fixtureDirectory = Path.Combine(
-                EndToEndTests.RepositoryRoot,
-                "src",
-                "test",
-                "resources",
-                "traces",
-                "s3k",
+            string fixtureDirectory = FixtureDirectory(
                 fixture.FixtureDirectoryName);
-            if (!Directory.Exists(fixtureDirectory))
-            {
-                throw new InvalidOperationException(
-                    "Checked-in S3K fixture directory missing: "
-                    + fixtureDirectory);
-            }
 
             AssertLightweightCaptureMode(
                 Path.Combine(fixtureDirectory, "metadata.json"));
@@ -389,11 +375,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
         private static string FixtureDirectory(string relativeName)
         {
             string fixtureDirectory = Path.Combine(
-                EndToEndTests.RepositoryRoot,
-                "src",
-                "test",
-                "resources",
-                "traces",
+                EndToEndTests.FixtureRoot,
                 "s3k",
                 relativeName);
             if (!Directory.Exists(fixtureDirectory))

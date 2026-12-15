@@ -1836,7 +1836,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
                             "\"entry_kind\": \"giant_ring\","
                             + " \"mode_change_bk2_frame\": 6,"
                             + " \"rings_before\": 7,"
-                            + " \"emeralds_before\": 0}");
+                            + " \"emeralds_before\": 0,"
+                            + " \"gap_admission_runs\": [1]}");
                         // S1 level metadata is byte-identical in and out
                         // of run context: no run_id / segment_index lines
                         // (docs/s1-run-mode-behavior.md section 7).

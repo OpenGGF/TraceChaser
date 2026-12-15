@@ -892,11 +892,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 RomIdentity.ValidateSonic1Rev01(File.ReadAllBytes(romPath)));
 
             string traceDirectory = Path.Combine(
-                RepositoryRoot,
-                "src",
-                "test",
-                "resources",
-                "traces",
+                FixtureRoot,
                 "s1",
                 "ghz1_fullrun");
             string moviePath = Path.Combine(
@@ -1007,6 +1003,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 FileName = "/bin/bash",
                 Arguments =
                     Quote(Path.Combine(ToolDirectory, "run.sh"))
+                    + " --tracechaser-root " + Quote(TraceChaserRoot)
+                    + " --input-repository-root " + Quote(RepositoryRoot)
+                    + " --fixture-root " + Quote(FixtureRoot)
                     + " --rom " + Quote(romPath)
                     + " --movie " + Quote(moviePath)
                     + " --output " + Quote(output)
@@ -1028,7 +1027,19 @@ namespace OpenGGF.BizHawk.Headless.Tests
                     "Capture exited " + result.ExitCode + ". stderr: "
                     + result.StandardError);
             }
-            AssertEx.Equal(string.Empty, result.StandardError);
+            // run.sh routes build.sh to stderr before executing the CLI.
+            // Keep the capture itself quiet and reject any other diagnostic.
+            const string configuration = "Configuration: Release Platform: AnyCPU";
+            AssertContains(result.StandardError, configuration);
+            foreach (string line in NormalizeLf(result.StandardError).Split('\n'))
+            {
+                string message = line.Trim();
+                if (message.Length == 0 || message == configuration) continue;
+                AssertEx.Equal(true, message.EndsWith(
+                    "/Microsoft.Common.targets:  warning : TargetFrameworkVersion 'v4.8'"
+                    + " not supported by this toolset (ToolsVersion: 14.0).",
+                    StringComparison.Ordinal));
+            }
             return result.StandardOutput;
         }
 
@@ -1451,6 +1462,27 @@ namespace OpenGGF.BizHawk.Headless.Tests
         private static string NormalizeLf(string value)
         {
             return value.Replace("\r\n", "\n");
+        }
+
+        internal static string FixtureRoot
+        {
+            get
+            {
+                string configured = Environment.GetEnvironmentVariable(
+                    "TRACECHASER_TEST_FIXTURE_ROOT");
+                if (string.IsNullOrWhiteSpace(configured) || !Path.IsPathRooted(configured))
+                {
+                    throw new InvalidOperationException(
+                        "TRACECHASER_TEST_FIXTURE_ROOT must be an explicit absolute directory.");
+                }
+                string resolved = Path.GetFullPath(configured);
+                if (!Directory.Exists(resolved))
+                {
+                    throw new InvalidOperationException(
+                        "TRACECHASER_TEST_FIXTURE_ROOT is unavailable: " + resolved);
+                }
+                return resolved;
+            }
         }
 
         internal static string RepositoryRoot
