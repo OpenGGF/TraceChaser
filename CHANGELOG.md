@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Reject out-of-order Sonic 2 graphics discards in both segment rows
+  and the gaps between stages. A queue clear retires the oldest pending
+  transfer first.
 - Run the native trace checks against the configured fixture root and
   archived credits evidence. Check the Sonic 2 input poll on its movie
   row and the S3K bonus and special stages in the multibonus recording.
