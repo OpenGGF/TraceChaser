@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Recognize a zero-routine interrupt during block mapping when the same
-  ordinary level loop still has to service its module queue.
+- Record and validate a zero-routine interrupt during block mapping when
+  the same ordinary level loop still has to service its module queue.
+- Validate compressed interstitial timing with the same ordering and
+  identity checks as plain files. Reject a run that supplies both forms.
 
 - Keep adjacent identical S3K Kosinski module submissions in their original
   order while the head is busy. An unchanged queue previously produced a
