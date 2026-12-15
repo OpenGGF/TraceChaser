@@ -1314,7 +1314,8 @@ The complete-run observer also uses the zero-routine interrupt's
 brackets the real loop body after `Wait_VSync` and before
 `Process_Kos_Module_Queue`, checks that the routine returns on the
 held-counter row, and writes the separate `s3k_level_loop_module_hold`
-structural timing record. The two audited cuts are `loc_1AB04`
-(`sonic3k.asm:36024-36034`) and `loc_5502C`
-(`sonic3k.asm:112726-112748`). A return after the module call cannot
+structural timing record. Audited cuts include `loc_1AB04`
+(`sonic3k.asm:36024-36034`), `loc_5502C` (`sonic3k.asm:112726-112748`)
+and the block mapping read at `$4EA5E` in `sub_4EA4A`
+(`sonic3k.asm:102784-102796`). A return after the module call cannot
 mark a hold. No object or queue state is written into this timing event.

@@ -41,12 +41,17 @@ namespace OpenGGF.BizHawk.Headless.Tests
             AssertEx.Equal("s3k_level_loop_module_hold", (string)evidence["event"]);
             AssertEx.Equal(2, (int)evidence["raw_frame"]);
             AssertEx.Equal(0x5502C, (int)evidence["vint_return_pc"]);
+            var block = JObject.Parse(ObserveModuleHold(false, 0x4EA5E));
+            AssertEx.Equal(0x4EA5E, (int)block["vint_return_pc"]);
+            AssertEx.Equal(2, (int)block["raw_frame"]);
+            AssertEx.Equal<string>(null, ObserveModuleHold(false, 0x4EA60));
         }
 
         private static void ModuleHoldAfterStep()
         {
             AssertEx.Equal<string>(null, ObserveModuleHold(true, 0x1B092));
             AssertEx.Equal<string>(null, ObserveModuleHold(true, 0x5502C));
+            AssertEx.Equal<string>(null, ObserveModuleHold(true, 0x4EA5E));
         }
 
         private static string ObserveModuleHold(bool stepAlreadyRan, uint pc)

@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Recognize a zero-routine interrupt during block mapping when the same
+  ordinary level loop still has to service its module queue.
+
 - Keep adjacent identical S3K Kosinski module submissions in their original
   order while the head is busy. An unchanged queue previously produced a
   spurious completion and shifted later ordinals.
