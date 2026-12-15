@@ -11,8 +11,9 @@
 - Run the native trace checks against the configured fixture root and
   archived credits evidence. Check the Sonic 2 input poll on its movie
   row and the S3K bonus and special stages in the multibonus recording.
-- Record and validate a zero-routine interrupt during block mapping when
-  the same ordinary level loop still has to service its module queue.
+- Record and validate a zero-routine interrupt during block mapping,
+  at dash dust dispatch or at the return from the active object scan
+  when the same level loop still has to service its module queue.
 - Validate compressed interstitial timing with the same ordering and
   identity checks as plain files. Reject a run that supplies both forms.
 

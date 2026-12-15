@@ -419,11 +419,17 @@ class ValidateTraceV5Tests(unittest.TestCase):
             result.stderr,
         )
 
-    def test_block_lookup_hold_requires_the_audited_return_and_held_gameplay_clock(self) -> None:
+    def test_module_hold_requires_the_audited_return_and_held_gameplay_clock(self) -> None:
         fixture = self.write_fixture("s3k", "complete_run")
         metadata = fixture / "metadata.json"
         metadata.write_text(json.dumps({**json.loads(metadata.read_text()), "trace_frame_count": 3}))
         for pc, held, error in (
+                (0x1AB04, 1, None),
+                (0x1AB0C, 1, None),
+                (0x1AB0E, 1, "invalid LevelLoop module-hold evidence"),
+                (0x1AB0C, 2, "invalid LevelLoop module-hold clocks"),
+                (0x18B3E, 1, None),
+                (0x18B40, 1, "invalid LevelLoop module-hold evidence"),
                 (0x4EA5E, 1, None),
                 (0x4EA60, 1, "invalid LevelLoop module-hold evidence"),
                 (0x4EA5E, 2, "invalid LevelLoop module-hold clocks")):

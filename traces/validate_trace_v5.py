@@ -907,7 +907,7 @@ class Validation:
             pc = event.get("vint_return_pc")
             if (not allow_module_hold or set(event) != LEVEL_MODULE_HOLD_FIELDS
                     or type(row) is not int or row < 2
-                    or type(pc) is not int or pc not in {0x1AB04, 0x4EA5E, 0x5502C}):
+                    or type(pc) is not int or pc not in {0x18B3E, 0x1AB04, 0x1AB0C, 0x4EA5E, 0x5502C}):
                 self.reject(path, f"line {number} has invalid LevelLoop module-hold evidence")
                 return None
             return row, None, LEVEL_MODULE_HOLD, 0, "", None

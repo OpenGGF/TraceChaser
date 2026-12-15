@@ -132,9 +132,12 @@ An S3K level member in the `complete_run` profile may contain a
 `s3k_level_loop_module_hold` event in its hardware timing stream.
 It contains `event`, the held physical `raw_frame`, and the
 `vint_return_pc` shared with the native partial-pass observer.
-The audited returns are `$1AB04` in the object scan, `$4EA5E` during
-block lookup in `sub_4EA4A` and `$5502C` in the screen-event palette
-scan. The two contiguous rows hold
+The object scan can resume at the entry to `Obj_DashDust` (`$18B3E`),
+the slot advance (`$1AB04`) or its return instruction (`$1AB0C`).
+All three require the live `Process_Sprites`
+call. Other audited returns are `$4EA5E` during block lookup in
+`sub_4EA4A` and `$5502C` in the screen-event palette scan.
+The two contiguous rows hold
 the gameplay clock and advance VInt and lag once. The preceding
 row starts the represented ordinary level iteration. An event comes
 before any readiness edges on its row and does not name a job.
