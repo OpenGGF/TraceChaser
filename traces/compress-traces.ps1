@@ -1,5 +1,4 @@
-# Compresses trace payload files (aux_state*.jsonl, physics*.csv,
-# initialization_timing.jsonl) above a size
+# Compresses trace payloads including segment and interstitial timing at a size
 # threshold, verifying the round trip by SHA-256 and length before deleting the
 # original.
 #
@@ -116,27 +115,22 @@ function Compress-TracePayloadFile([System.IO.FileInfo]$File) {
             $File.FullName, $destination, $File.Length, $compressedLength)
 }
 
+$payloadNames = @('aux_state*.jsonl', 'physics*.csv', 'initialization_timing.jsonl',
+                  'hardware_timing.jsonl', 'hardware_timing_interstitial.jsonl')
 $resolved = Resolve-Path -LiteralPath $Path -ErrorAction Stop
 $item = Get-Item -LiteralPath $resolved
 
 if ($item -is [System.IO.FileInfo]) {
-    if ($item.Name -notlike "aux_state*.jsonl" -and $item.Name -notlike "physics*.csv" -and $item.Name -ne "initialization_timing.jsonl") {
+    if (-not ($payloadNames | Where-Object { $item.Name -like $_ })) {
         throw "expected a trace payload or directory, got $($item.FullName)"
     }
     Compress-TracePayloadFile $item
     exit 0
 }
 
-if ($Recurse) {
-    $auxFiles = Get-ChildItem -LiteralPath $item.FullName -Filter "aux_state*.jsonl" -File -Recurse
-    $physicsFiles = Get-ChildItem -LiteralPath $item.FullName -Filter "physics*.csv" -File -Recurse
-    $initializationFiles = Get-ChildItem -LiteralPath $item.FullName -Filter "initialization_timing.jsonl" -File -Recurse
-} else {
-    $auxFiles = Get-ChildItem -LiteralPath $item.FullName -Filter "aux_state*.jsonl" -File
-    $physicsFiles = Get-ChildItem -LiteralPath $item.FullName -Filter "physics*.csv" -File
-    $initializationFiles = Get-ChildItem -LiteralPath $item.FullName -Filter "initialization_timing.jsonl" -File
-}
-
-foreach ($file in @($auxFiles) + @($physicsFiles) + @($initializationFiles)) {
-    Compress-TracePayloadFile $file
+foreach ($pattern in $payloadNames) {
+    $files = Get-ChildItem -LiteralPath $item.FullName -Filter $pattern -File -Recurse:$Recurse
+    foreach ($file in $files) {
+        Compress-TracePayloadFile $file
+    }
 }

@@ -528,11 +528,12 @@ The comparator never installs output. Detailed capture-matrix, credits
 raw-host-evidence, candidate-root replay, and exact-byte approval instructions
 are consumer-owned; see [`../docs/migration-from-openggf.md`](../docs/migration-from-openggf.md).
 
-**The two payloads are gzipped at publication by default**, landing as
-`physics.csv.gz` and `aux_state.jsonl.gz` once they reach `--compress-threshold`
-(default 1 MiB). `metadata.json` and `run_manifest.json` are never compressed,
-matching the committed fixture layout. Below the threshold a payload keeps its
-plain name.
+**Publication uses gzip by default.** Physics, auxiliary state,
+`hardware_timing.jsonl` and `hardware_timing_interstitial.jsonl` keep their
+plain names below `--compress-threshold` (default 1 MiB). Use
+`--compress-threshold 0` to publish the complete set as gzip, including
+empty timing streams. Initialization companions use gzip at any threshold.
+Metadata and run manifests always remain plain JSON.
 
 Compression happens *inside* the same all-or-nothing publication, and for a
 streamed payload it happens *during* it: the bytes are written **through** a
@@ -558,9 +559,7 @@ The default is on because the risk is a **commit**, not disk space. A full
 complete-run `aux_state.jsonl` measures ~254 MB raw against ~12 MB gzipped
 (~21x); uncompressed it is past GitHub's 100 MB per-file hard limit, so it cannot
 be pushed at all. An opt-in flag fails exactly when a human installing a fixture
-forgets it. Pairing the default with the 1 MiB threshold makes the harness and
-the repo's commit policy (`.githooks/validate-policy.sh` — same two name
-patterns, same threshold) agree by construction. A repo-level guard,
+forgets it. A repo-level guard,
 `TestTraceFixtureCompressionGuard`, enforces the same rule on the fixture tree
 whatever produced the file.
 

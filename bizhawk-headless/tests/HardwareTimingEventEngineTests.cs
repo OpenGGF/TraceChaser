@@ -44,6 +44,15 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "HardwareTiming held level frame busy shift and append reconciles",
                 HeldLevelFrameBusyShiftAndAppendReconciles));
             tests.Add(new TestMain.TestCase(
+                "HardwareTiming one remaining module can retire and refill without an empty sample",
+                SingleModuleRetirementWithRefill));
+            tests.Add(new TestMain.TestCase(
+                "HardwareTiming a stationary last module retains its original archive identity",
+                StationaryLastModuleKeepsItsArchive));
+            tests.Add(new TestMain.TestCase(
+                "HardwareTiming single module replacement requires a valid archive and an uninterrupted mode",
+                SingleModuleReplacementGuards));
+            tests.Add(new TestMain.TestCase(
                 "HardwareTiming adjacent identical modules require a physical head retirement",
                 IdenticalModulesKeepTheirOwnOrdinals));
             tests.Add(new TestMain.TestCase(
@@ -637,6 +646,98 @@ namespace OpenGGF.BizHawk.Headless.Tests
             AssertEx.Equal(
                 true,
                 writer.ToString().Contains("\"ordinal\":1"));
+        }
+
+        private static void SingleModuleRetirementWithRefill()
+        {
+            const int first = 0x100;
+            const int next = 0x120;
+            foreach (int state in new[] { 0x01, 0x81 })
+            {
+                var host = NewHost();
+                var engine = new HardwareTimingEventEngine(RomWithSingleModules(first, next));
+                var writer = new StringWriter();
+                host.Ram[S3KRam.GameMode] = S3KRam.GameModeLevel;
+                StageActive(host, first, 0x4000, 0x81);
+                engine.ObserveFrameEnd(0, host, writer);
+                StageActive(host, next, 0x6000, state);
+                engine.ObserveFrameEnd(1, host, writer);
+                host.Ram[S3KRam.KosModulesLeft] = 0x81;
+                engine.ObserveFrameEnd(2, host, writer);
+                StageEmpty(host);
+                engine.ObserveFrameEnd(3, host, writer);
+                string[] events = writer.ToString().Split(
+                    new[] { '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                AssertEx.Equal(2, events.Length);
+                for (int i = 0; i < events.Length; i++)
+                {
+                    string fingerprint = HardwareTimingEventEngine.ComputeSubmissionFingerprint(
+                        "KOS_MODULE_QUEUE", i == 0 ? first : next, 7,
+                        i == 0 ? 0x4000 : 0x6000, 1, "kosinski_moduled", 1);
+                    AssertEx.Equal(true, events[i].Contains("\"raw_frame\":" + (i == 0 ? 1 : 3)
+                        + ",\"boundary\":\"post_objects\""));
+                    AssertEx.Equal(true, events[i].Contains("\"ordinal\":" + i
+                        + ",\"submission_fingerprint\":\"" + fingerprint + "\""));
+                }
+            }
+        }
+
+        private static void SingleModuleReplacementGuards()
+        {
+            var host = NewHost();
+            var engine = new HardwareTimingEventEngine(RomWithSingleModules(0x100, 0x120));
+            var writer = new StringWriter();
+            host.Ram[S3KRam.GameMode] = S3KRam.GameModeLevel;
+            StageActive(host, 0x100, 0x4000, 0x81);
+            engine.ObserveFrameEnd(0, host, writer);
+            StageActive(host, 0x120, 0x6000, 0x82);
+            AssertEx.Throws<InvalidDataException>(
+                () => engine.ObserveFrameEnd(1, host, writer), "replacement count");
+            AssertEx.Equal(string.Empty, writer.ToString());
+
+            // A replacement visible at a mode transition can be old-mode
+            // work. Its later disappearance cannot certify a completion.
+            engine.Reset();
+            StageActive(host, 0x100, 0x4000, 0x81);
+            engine.ObserveFrameEnd(0, host, writer);
+            host.Ram[S3KRam.GameMode] = S3KRam.GameModeTitle;
+            StageActive(host, 0x120, 0x6000, 0x81);
+            engine.ObserveFrameEnd(1, host, writer);
+            // Replacing the only entry again is not evidence of the
+            // mode's bulk clear. Neither submission may complete here.
+            StageActive(host, 0x100, 0x8000, 0x81);
+            engine.ObserveFrameEnd(2, host, writer);
+            StageEmpty(host);
+            engine.ObserveFrameEnd(3, host, writer);
+            AssertEx.Equal(string.Empty, writer.ToString());
+
+            StageActive(host, 0x120, 0x9000, 0x81);
+            engine.ObserveFrameEnd(4, host, writer);
+            StageEmpty(host);
+            engine.ObserveFrameEnd(5, host, writer);
+            AssertEx.Equal(true, writer.ToString().Contains("\"ordinal\":3"));
+        }
+
+        private static void StationaryLastModuleKeepsItsArchive()
+        {
+            const int first = 0x100;
+            byte[] rom = RomWithSingleModule(first);
+            rom[first] = 0x10;
+            rom[first + 18] = 0x02;
+            var host = NewHost();
+            var engine = new HardwareTimingEventEngine(rom);
+            var writer = new StringWriter();
+            StageActive(host, first, 0x4000, 0x82);
+            engine.ObserveFrameEnd(0, host, writer);
+            StageActive(host, first + 16, 0x5000, 0x81);
+            engine.ObserveFrameEnd(1, host, writer);
+            engine.ObserveFrameEnd(2, host, writer);
+            AssertEx.Equal(string.Empty, writer.ToString());
+            StageEmpty(host);
+            engine.ObserveFrameEnd(3, host, writer);
+            string fingerprint = HardwareTimingEventEngine.ComputeSubmissionFingerprint(
+                "KOS_MODULE_QUEUE", first, 23, 0x4000, 0x1001, "kosinski_moduled", 2);
+            AssertEx.Equal(true, writer.ToString().Contains(fingerprint));
         }
 
         private static void StaleFinalActiveStateCannotCertifyLaterShift()

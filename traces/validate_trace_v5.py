@@ -64,6 +64,11 @@ TITLE_LAG_FILE = "title_lag_timing.jsonl"
 RESULTS_SETUP_FILE = "special_results_setup_timing.jsonl"
 RESULTS_SETUP_HANDLERS = {"results_setup_lag": "vint_lag", "results_setup_end": "vint_results"}
 RESULTS_SETUP_FIELDS = frozenset({"event", "raw_frame", "setup_ordinal", "submission_fingerprint", "handler"})
+SPECIAL_START_FILE = "special_stage_initialization_timing.jsonl"
+SPECIAL_START_FIELDS = frozenset({
+    "event", "raw_frame", "sequence", "load_ordinal", "phase_ordinal",
+    "phase", "submission_fingerprint", "operation",
+})
 VINT_SERVICE_GAMES = frozenset({"scd"})
 LEVEL_MODULE_HOLD = "s3k_level_loop_module_hold"
 LEVEL_MODULE_HOLD_FIELDS = frozenset({"event", "raw_frame", "vint_return_pc"})
@@ -78,6 +83,7 @@ class Validation:
         self.root = root
         self.require_frame_keyed_auxiliary = require_frame_keyed_auxiliary
         self.errors: list[str] = []
+        self.s3k_visits: dict[Path, dict[str, Any]] = {}
 
     def reject(self, path: Path, reason: str) -> None:
         self.errors.append(f"{path}: {reason}")
@@ -103,6 +109,8 @@ class Validation:
                 self.reject(path, "title lag requires a Sonic CD title member")
             if path.name in {RESULTS_SETUP_FILE, RESULTS_SETUP_FILE + ".gz"} and path.parent not in run_directories:
                 self.reject(path, "results setup timing requires a Sonic CD run root")
+            if path.name in {SPECIAL_START_FILE, SPECIAL_START_FILE + ".gz"} and path.parent not in run_directories:
+                self.reject(path, "special-stage initialization requires an S3K run root")
         for path in metadata_paths:
             self.validate_metadata(path)
         for path in manifest_paths:
@@ -141,7 +149,13 @@ class Validation:
         fixture_directory = path.parent
         physics = self.single_payload(fixture_directory, "physics.csv")
         if physics is not None and isinstance(game, str) and isinstance(profile, str):
-            self.validate_rows(physics, 3 if profile == "scd_title" else SPECIAL_STAGE_WIDTHS.get((game, profile), 42))
+            width = 3 if profile == "scd_title" else SPECIAL_STAGE_WIDTHS.get((game, profile), 42)
+            special = game == "s3k" and profile == "s3k_special_stage"
+            count = self.validate_rows(physics, width, indexed=special)
+            # Manifests are checked after the member pass. Only an installed,
+            # physically complete recording can establish a timing window.
+            if special and valid_trace_frame_count and count == trace_frame_count:
+                self.s3k_visits[path] = metadata
         auxiliary = self.single_payload(fixture_directory, "aux_state.jsonl", required=False)
         capabilities = metadata.get("aux_schema_extras")
         partial_pass = isinstance(capabilities, list) and PARTIAL_OBJECT_PASS in capabilities
@@ -293,6 +307,100 @@ class Validation:
         interstitial = self.single_payload(path.parent, "hardware_timing_interstitial.jsonl", required=False)
         if interstitial is not None:
             self.validate_interstitial_timing(interstitial)
+        startup = self.single_payload(path.parent, SPECIAL_START_FILE, required=False)
+        if startup is not None:
+            self.validate_special_stage_initialization(startup, manifest)
+
+    def validate_special_stage_initialization(self, path: Path, manifest: dict[str, Any]) -> None:
+        if manifest.get("game") != "s3k":
+            self.reject(path, "special-stage initialization requires an S3K run root")
+            return
+        movie = manifest.get("source_bk2")
+        if not isinstance(movie, str) or not movie.strip():
+            self.reject(path, "special-stage initialization requires a nonempty source_bk2")
+            return
+        segments = manifest.get("segments")
+        if not isinstance(segments, list):
+            return  # The manifest check reports the missing array.
+        visits = []
+        for index, segment in enumerate(segments):
+            if not isinstance(segment, dict) or segment.get("kind") != "special_stage":
+                continue
+            start, count = segment.get("bk2_frame_offset"), segment.get("trace_frame_count")
+            if type(start) is not int or start < 0 or type(count) is not int or count <= 0:
+                self.reject(path, "special-stage visit requires a valid physical row range")
+                return
+            name = segment.get("dir")
+            if not isinstance(name, str) or not name or name == ".." or Path(name).name != name:
+                self.reject(path, f"segment {index} needs an installed special-stage directory")
+                return
+            member = self.single_payload(path.parent / name, "metadata.json")
+            meta = self.s3k_visits.get(member) if member is not None else None
+            if (meta is None or type(meta.get("bk2_frame_offset")) is not int
+                    or meta["bk2_frame_offset"] != start or meta["trace_frame_count"] != count
+                    or meta["trace_profile"] != segment.get("trace_profile")
+                    or type(segment.get("special_stage_index")) is not int
+                    or type(meta.get("special_stage_index")) is not int
+                    or not 0 <= meta["special_stage_index"] <= 255
+                    or meta["special_stage_index"] != segment["special_stage_index"]
+                    or meta.get("run_id") != manifest.get("run_id")
+                    or meta.get("source_bk2") != movie
+                    or type(meta.get("segment_index")) is not int or meta["segment_index"] != index):
+                self.reject(path, f"segment {index} does not match its installed special-stage recording")
+                return
+            visits.append((start, start + count))
+        content = self.read_text(path)
+        if content is None:
+            return
+        if not content.endswith("\n") or "\r" in content:
+            self.reject(path, f"{SPECIAL_START_FILE} must use LF-terminated UTF-8 lines")
+            return
+
+        # Each visit owns a masked setup and one wait row. Only the tail
+        # can have a second observation, a resume after routine-zero service.
+        visit, phase, sequence = 1, 1, 0
+        previous, expected_row, identity = -1, None, None
+        for number, line in enumerate(content[:-1].split("\n"), 1):
+            try:
+                event = json.loads(line, object_pairs_hook=reject_duplicate_keys)
+                if (line != line.strip() or not isinstance(event, dict) or set(event) != SPECIAL_START_FIELDS
+                        or event["event"] != "load_phase_timing"):
+                    raise ValueError("invalid special-stage timing event or fields")
+                if (type(event["load_ordinal"]) is not int or event["load_ordinal"] != visit
+                        or visit > len(visits)):
+                    raise ValueError("unexpected special-stage visit ordinal")
+                name = "special_stage_setup" if phase == 1 else "special_stage_entry_tail"
+                if (type(event["phase_ordinal"]) is not int or event["phase_ordinal"] != phase
+                        or event["phase"] != name):
+                    raise ValueError(f"expected phase {phase} ({name})")
+                row = event["raw_frame"]
+                start, end = visits[visit - 1]
+                if (type(row) is not int or not start <= row < min(end, 2**31)
+                        or (row <= previous if expected_row is None else row != expected_row)
+                        or type(event["sequence"]) is not int or event["sequence"] != sequence):
+                    raise ValueError(f"invalid physical row or sequence during {name}")
+                fingerprint = event["submission_fingerprint"]
+                if (not isinstance(fingerprint, str) or not FINGERPRINT.fullmatch(fingerprint)
+                        or identity not in (None, fingerprint)):
+                    raise ValueError(f"invalid or changed submission_fingerprint during {name}")
+                operation = event["operation"]
+                previous = row
+                if phase == 1 and operation == "hold":
+                    expected_row, identity = row + 1, fingerprint
+                elif phase == 1 and operation == "resume":
+                    phase, expected_row, identity = 2, row + 1, None
+                elif phase == 2 and sequence == 0 and operation == "vint_0":
+                    sequence, expected_row, identity = 1, row, fingerprint
+                elif phase == 2 and operation == "resume":
+                    visit, phase, sequence = visit + 1, 1, 0
+                    expected_row, identity = None, None
+                else:
+                    raise ValueError(f"unexpected operation during {name}")
+            except ValueError as error:
+                self.reject(path, f"line {number} {error}")
+                return
+        if visit != len(visits) + 1:
+            self.reject(path, f"incomplete special-stage initialization for visit {visit}")
 
     def validate_results_setup(self, path: Path, manifest: dict[str, Any]) -> None:
         if manifest.get("game") != "scd":
@@ -371,17 +479,25 @@ class Validation:
             self.reject(directory / name, f"both plain and gzipped {name} payloads are present")
         return None
 
-    def validate_rows(self, path: Path, width: int) -> None:
+    def validate_rows(self, path: Path, width: int, *, indexed: bool = False) -> int | None:
         content = self.read_text(path)
         if content is None:
-            return
+            return None
         try:
             rows = csv.reader(content.splitlines())
+            number = -1
+            addressable = True
             for number, row in enumerate(rows):
                 if len(row) != width:
                     self.reject(path, f"row {number} has {len(row)} columns; expected {width}")
+                # Standalone V5 samples can start at any frame. Only a complete
+                # zero-based visit can supply a physical timing window.
+                if indexed and (not row or row[0] != ("frame" if not number else str(number - 1))):
+                    addressable = False
+            return number if addressable else None  # Row zero is the CSV header.
         except csv.Error as error:
             self.reject(path, f"invalid CSV: {error}")
+            return None
 
     def validate_auxiliary(self, path: Path, physics: Path | None, partial_pass: bool) -> None:
         content = self.read_text(path)

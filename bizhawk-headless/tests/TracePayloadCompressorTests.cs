@@ -33,6 +33,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "TracePayloadCompressor targets only the payload names",
                 TargetsOnlyThePayloadNames));
             tests.Add(new TestMain.TestCase(
+                "TracePayloadCompressor publishes hardware timing at the requested threshold",
+                PublishesHardwareTimingAtThreshold));
+            tests.Add(new TestMain.TestCase(
                 "TracePayloadCompressor always gzips tiny initialization companions unless disabled",
                 InitializationCompanionsAlwaysGzip));
             tests.Add(new TestMain.TestCase(
@@ -91,12 +94,36 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 RefusesExistingCompressedFinalUnlessCompressionIsOff));
         }
 
-        /// <summary>
-        /// The compress-traces.ps1 filter: aux_state*.jsonl,
-        /// physics*.csv and the dedicated initialization companion. metadata.json and run_manifest.json
-        /// are stored uncompressed in the fixtures and must stay that way,
-        /// and an already-compressed name must never be compressed twice.
-        /// </summary>
+        private static void PublishesHardwareTimingAtThreshold()
+        {
+            WithTemporaryDirectory(root => {
+                const string segment = "level/hardware_timing.jsonl";
+                const string gap = "hardware_timing_interstitial.jsonl";
+                const string row = "{\"event\":\"s3k_level_loop_module_hold\",\"raw_frame\":1,\"vint_return_pc\":109316}\n";
+                foreach (long threshold in new long[] { 0, TracePayloadCompressor.DefaultThresholdBytes }) {
+                    string output = Path.Combine(root, threshold == 0 ? "gzip" : "plain");
+                    var compressor = new TracePayloadCompressor(threshold);
+                    using (var session = new NoReplacePublisher(compressor).OpenSession(output)) {
+                        using (var stream = session.OpenFile(segment)) {
+                            stream.Writer.Write(row);
+                            stream.Complete();
+                        }
+                        using (var stream = session.OpenFile(gap)) {
+                            stream.Complete();
+                        }
+                        session.Complete().Publish();
+                    }
+                    string extension = threshold == 0 ? ".gz" : "";
+                    AssertEx.Equal(gap + extension + "," + segment + extension, JoinRelativeFileNames(output));
+                    foreach (string name in new[] { segment, gap }) {
+                        string file = Path.Combine(output, name + extension);
+                        AssertBytesEqual(Encoding.UTF8.GetBytes(name == segment ? row : ""),
+                            threshold == 0 ? Decompress(file) : File.ReadAllBytes(file));
+                    }
+                }
+            });
+        }
+
         private static void InitializationCompanionsAlwaysGzip()
         {
             WithTemporaryDirectory(root => {
@@ -138,6 +165,8 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "physics_special_stage.csv",
                 "aux_state.jsonl",
                 "aux_state_2.jsonl",
+                "hardware_timing.jsonl",
+                "hardware_timing_interstitial.jsonl",
                 "initialization_timing.jsonl",
                 "initialization_hardware_timing.jsonl"
             })
@@ -153,6 +182,9 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 "smoke.csv",
                 "physics.csv.gz",
                 "aux_state.jsonl.gz",
+                "hardware_timing.jsonl.gz",
+                "hardware_timing_interstitial.jsonl.gz",
+                "hardware_timing_diagnostic.jsonl",
                 "initialization_timing.jsonl.gz",
                 "initialization_hardware_timing.jsonl.gz",
                 "aux_state.json",

@@ -393,14 +393,23 @@ namespace OpenGGF.BizHawk.Headless
             // twice. Matching the next canonical header then proves nothing
             // by itself. A shift with refill must change the physical head
             // or a retained waiting slot. A pure append changes neither.
+            bool activeAddressChanged = physicalCount != 0
+                && (S3KRam.U32(host, S3KRam.KosModuleSource) != priorModuleSource
+                    || S3KRam.U16(host, S3KRam.KosModuleDestination) != priorModuleDestination);
             bool shiftedToNext = physicalCount != 0
                 && queue.Count >= 2
                 && ActiveEntryMatches(host, queue[1])
                 && (modulesLeft != priorModulesLeft
-                    || S3KRam.U32(host, S3KRam.KosModuleSource) != priorModuleSource
-                    || S3KRam.U16(host, S3KRam.KosModuleDestination) != priorModuleDestination
+                    || activeAddressChanged
                     || FirstChangedWaitingModule(host, physicalCount) >= 0);
-            bool headChanged = lostPhysicalHead || shiftedToNext;
+            // Process_Kos_Module_Queue can empty the FIFO before the next
+            // Queue_Kos_Module installs a new active header
+            // (sonic3k.asm:2668-2671,2750-2787). Compare the two physical samples. The
+            // final module of a multi-module archive has already advanced
+            // away from its submission address.
+            bool singleRetirementWithAppend = priorModulesLeft == 0x81
+                && queue.Count == 1 && physicalCount == 1 && activeAddressChanged;
+            bool headChanged = lostPhysicalHead || shiftedToNext || singleRetirementWithAppend;
             if (levelResetObservation)
             {
                 // Level clears the old Kos state before the first observable
@@ -410,13 +419,16 @@ namespace OpenGGF.BizHawk.Headless
                     ? ModuleTransition.QueueReset
                     : ModuleTransition.QueueResetAndReconcile;
             }
-            if (moduleResetClearPending && lostPhysicalHead)
+            if (moduleResetClearPending && (lostPhysicalHead || singleRetirementWithAppend))
             {
                 // A FIFO first observed on a mode-transition sample can be
                 // old-mode work submitted after the preceding observation.
-                // Ledger it so the ordinal is consumed, but keep the reset
-                // fence until its delayed physical clear is observed.
-                return ModuleTransition.QueueReset;
+                // A replacement consumes another ordinal but still leaves a
+                // nonempty FIFO. Only its disappearance or the proven Level
+                // boundary above establishes the bulk clear.
+                return singleRetirementWithAppend
+                    ? ModuleTransition.QueueResetAndReconcilePending
+                    : ModuleTransition.QueueReset;
             }
             if (modeChanged && !levelLoadReleased)
             {
@@ -426,7 +438,7 @@ namespace OpenGGF.BizHawk.Headless
                 // the physical clear is not observable until the next sample;
                 // otherwise that delayed clear can be misclassified later as
                 // a Process_Kos_Module_Queue retirement.
-                if (queue.Count == 0 && physicalCount != 0)
+                if ((queue.Count == 0 && physicalCount != 0) || singleRetirementWithAppend)
                 {
                     // Outside Level's proven post-clear observation window,
                     // transition-visible work can still be predecessor-mode
@@ -457,9 +469,6 @@ namespace OpenGGF.BizHawk.Headless
                 && ActiveEntryMatches(host, queue[1])
                 && ModuleQueueSlotMatchesActive(
                     host, 0, queue[1]);
-            bool singleRetirementWithAppend = queue.Count == 1
-                && physicalCount == 1
-                && !ActiveEntryMatches(host, queue[0]);
             if (physicalCount != expectedCount
                 && !retirementWithAppend
                 && !singleRetirementWithAppend)
@@ -487,6 +496,16 @@ namespace OpenGGF.BizHawk.Headless
                 throw new InvalidDataException(
                     "Kos module shifted head was not canonically"
                     + " initialized after final-head retirement.");
+            }
+            if (singleRetirementWithAppend)
+            {
+                uint header = CheckedActiveHeader(S3KRam.U32(host, S3KRam.KosModuleSource));
+                if (InspectKosModule(header).ModuleCount != (modulesLeft & 0x7F))
+                {
+                    throw new InvalidDataException(
+                        "Kos module replacement count does not match the new archive.");
+                }
+                return ModuleTransition.FinalHeadRetired;
             }
             if (!ActiveEntryMatches(host, queue[1]))
             {
