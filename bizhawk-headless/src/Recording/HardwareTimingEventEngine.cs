@@ -403,8 +403,8 @@ namespace OpenGGF.BizHawk.Headless
                     || activeAddressChanged
                     || FirstChangedWaitingModule(host, physicalCount) >= 0);
             // Process_Kos_Module_Queue can empty the FIFO before the next
-            // Queue_Kos_Module installs a new active header
-            // (sonic3k.asm:2668-2671,2750-2787). Compare the two physical samples. The
+            // Queue_Kos_Module installs a new active header. Compare both
+            // samples (skdisasm 8b2cf3c4, sonic3k.asm:2690-2693,2782-2819). The
             // final module of a multi-module archive has already advanced
             // away from its submission address.
             bool singleRetirementWithAppend = priorModulesLeft == 0x81
