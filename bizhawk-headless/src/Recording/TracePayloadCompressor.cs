@@ -25,8 +25,9 @@ namespace OpenGGF.BizHawk.Headless
     /// (which remains the Windows Lua-route path and is not superseded for
     /// that route):
     ///
-    /// - aux_state*.jsonl, physics*.csv and both initialization companions are targeted; metadata.json
-    ///   and run_manifest.json are stored uncompressed in the fixtures too;
+    /// - aux_state*.jsonl, physics*.csv, segment and interstitial hardware
+    ///   timing, and initialization companions are targeted. Metadata and
+    ///   manifests remain plain JSON.
     /// - ordinary payloads below <see cref="ThresholdBytes"/> (default 1 MiB)
     ///   are left alone; initialization companions always use gzip;
     /// - **verify before destroying**: the gzip is written to its own file,
@@ -146,14 +147,15 @@ namespace OpenGGF.BizHawk.Headless
         }
 
         /// <summary>
-        /// The compress-traces.ps1 file filter ("aux_state*.jsonl" and
-        /// "physics*.csv"), matched ordinally: every name this harness
-        /// publishes is a fixed lower-case literal.
+        /// Match only publication names. Diagnostic streams and files that
+        /// already have a gzip suffix must never be compressed.
         /// </summary>
         public static bool IsTracePayloadName(string fileName)
         {
             return MatchesPrefixAndExtension(fileName, "aux_state", ".jsonl")
                 || MatchesPrefixAndExtension(fileName, "physics", ".csv")
+                || fileName == "hardware_timing.jsonl"
+                || fileName == S3KStagedSegmentSink.InterstitialHardwareTimingFileName
                 || fileName == "initialization_timing.jsonl"
                 || fileName == "initialization_hardware_timing.jsonl"
                 || fileName == S3kSpecialStageInitializationObserver.FileName

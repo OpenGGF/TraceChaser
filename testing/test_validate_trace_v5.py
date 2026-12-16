@@ -419,11 +419,17 @@ class ValidateTraceV5Tests(unittest.TestCase):
             result.stderr,
         )
 
-    def test_block_lookup_hold_requires_the_audited_return_and_held_gameplay_clock(self) -> None:
+    def test_module_hold_requires_the_audited_return_and_held_gameplay_clock(self) -> None:
         fixture = self.write_fixture("s3k", "complete_run")
         metadata = fixture / "metadata.json"
         metadata.write_text(json.dumps({**json.loads(metadata.read_text()), "trace_frame_count": 3}))
         for pc, held, error in (
+                (0x1AB04, 1, None),
+                (0x1AB0C, 1, None),
+                (0x1AB0E, 1, "invalid LevelLoop module-hold evidence"),
+                (0x1AB0C, 2, "invalid LevelLoop module-hold clocks"),
+                (0x18B3E, 1, None),
+                (0x18B40, 1, "invalid LevelLoop module-hold evidence"),
                 (0x4EA5E, 1, None),
                 (0x4EA60, 1, "invalid LevelLoop module-hold evidence"),
                 (0x4EA5E, 2, "invalid LevelLoop module-hold clocks")):
@@ -466,6 +472,126 @@ class ValidateTraceV5Tests(unittest.TestCase):
         ambiguous = self.validate()
         self.assertNotEqual(0, ambiguous.returncode)
         self.assertIn("both plain and gzipped hardware_timing_interstitial.jsonl", ambiguous.stderr)
+
+    def write_special_visit(self, name: str, offset: int, count: int, index: int = 0) -> dict[str, object]:
+        fixture = self.write_fixture("s3k", "s3k_special_stage", name=name)
+        details = {"trace_profile": "s3k_special_stage", "bk2_frame_offset": offset,
+                   "trace_frame_count": count, "special_stage_index": index}
+        metadata = fixture / "metadata.json"
+        metadata.write_text(json.dumps({**json.loads(metadata.read_text()), "run_id": "fixture-run",
+                                        "source_bk2": "stages.bk2", "segment_index": index, **details}))
+        (fixture / "physics.csv").write_text(
+            "frame" + ",column" * 19 + "\n" + "".join(f"{i}" + ",0" * 19 + "\n" for i in range(count)))
+        return {"dir": name, "kind": "special_stage", **details}
+
+    def test_special_stage_initialization_requires_an_unambiguous_run_companion(self) -> None:
+        visit = self.write_special_visit("fixture", 8, 2)
+        fixture = self.root / "fixture"
+        self.write_manifest({"game": "s3k", "source_bk2": "stages.bk2", "segments": [visit]})
+        path = self.root / "special_stage_initialization_timing.jsonl"
+        rows = self.special_start(1, 8)
+        self.write_payload(path, rows, compressed=True)
+        result = self.validate()
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.write_payload(path, rows, compressed=False)
+        self.assertIn("both plain and gzipped " + path.name, self.validate().stderr)
+        path.rename(fixture / path.name)
+        self.assertIn("requires an S3K run root", self.validate().stderr)
+
+    def test_special_stage_initialization_checks_each_visit_and_physical_row(self) -> None:
+        self.write_manifest({"game": "s3k", "source_bk2": "stages.bk2", "segments": [
+            self.write_special_visit("fixture", 8, 5),
+            self.write_special_visit("second", 20, 2, index=1),
+        ]})
+        path = self.root / "special_stage_initialization_timing.jsonl"
+        first = self.special_start(1, 8, held=True)
+        second = self.special_start(2, 20)
+        valid = first + second
+        path.write_text(valid)
+        result = self.validate()
+        self.assertEqual(0, result.returncode, result.stderr)
+        for label, bad in (
+            ("missing visit", first), ("extra visit", valid + second), ("unfinished", first.rsplit("\n", 2)[0] + "\n"),
+            ("visit ordinal", first + self.special_start(3, 20)),
+            ("outside visit", first + self.special_start(2, 19)),
+            ("phase", valid.replace("special_stage_setup", "display_clear", 1)),
+            ("tail first", valid.replace('"phase_ordinal":1', '"phase_ordinal":2', 1)),
+            ("setup gap", valid.replace('"raw_frame":9', '"raw_frame":10', 1)),
+            ("early tail", valid.replace('"raw_frame":10', '"raw_frame":9', 1)),
+            ("late tail", valid.replace('"raw_frame":10', '"raw_frame":11')),
+            ("split tail", valid.replace('"raw_frame":10,"sequence":1', '"raw_frame":11,"sequence":0')),
+            ("duplicate service", valid.replace('"sequence":1', '"sequence":0')),
+            ("boolean", valid.replace('"sequence":1', '"sequence":true')),
+            ("masked service", valid.replace('"hold"', '"vint_0"', 1)),
+            ("changed identity", valid.replace(FINGERPRINT, "sha256:" + "b" * 64, 1)),
+            ("extra field", valid.replace('"event":', '"rng_seed":2,"event":', 1)),
+            ("duplicate key", valid.replace('"event":', '"event":"load_phase_timing","event":', 1)),
+            ("missing LF", valid.rstrip()), ("invalid JSON", "not JSON\n"),
+        ):
+            with self.subTest(label=label):
+                self.assertNotEqual(valid, bad)
+                path.write_text(bad)
+                result = self.validate()
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn(str(path), result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
+
+    def test_special_stage_timing_requires_a_named_movie_even_if_both_documents_agree(self) -> None:
+        visit = self.write_special_visit("fixture", 8, 2)
+        metadata = self.root / "fixture" / "metadata.json"
+        member = json.loads(metadata.read_text())
+        del member["source_bk2"]
+        (self.root / "special_stage_initialization_timing.jsonl").write_text(self.special_start(1, 8))
+        for movie in ({}, {"source_bk2": None}, {"source_bk2": ""}, {"source_bk2": "  "}, {"source_bk2": 1}):
+            with self.subTest(movie=movie):
+                self.write_manifest({"game": "s3k", "segments": [visit], **movie})
+                metadata.write_text(json.dumps({**member, **movie}))
+                result = self.validate()
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("source_bk2", result.stderr)
+
+    def test_special_stage_visits_need_matching_installed_recordings(self) -> None:
+        visit = self.write_special_visit("fixture", 8, 3)
+        self.write_fixture("s3k", "complete_run", name="level")
+        path = self.root / "special_stage_initialization_timing.jsonl"
+        path.write_text(self.special_start(1, 8))
+        for change in ({"dir": "missing"}, {"dir": "level"}, {"dir": "../fixture"},
+                       {"trace_profile": "complete_run"}, {"bk2_frame_offset": 7},
+                       {"trace_frame_count": 5}, {"special_stage_index": 1}, {"special_stage_index": False}):
+            with self.subTest(change=change):
+                self.write_manifest({"game": "s3k", "source_bk2": "stages.bk2", "segments": [{**visit, **change}]})
+                self.assertIn("installed special-stage", self.validate().stderr)
+        self.write_manifest({"game": "s3k", "source_bk2": "stages.bk2", "segments": [visit]})
+        metadata = self.root / "fixture" / "metadata.json"
+        original = json.loads(metadata.read_text())
+        for field, value in (("source_bk2", "other.bk2"), ("segment_index", None),
+                             ("segment_index", False), ("special_stage_index", False)):
+            with self.subTest(field=field, value=value):
+                metadata.write_text(json.dumps({**original, field: value}))
+                self.assertIn("installed special-stage", self.validate().stderr)
+        metadata.write_text(json.dumps(original))
+        physics = self.root / "fixture" / "physics.csv"
+        lines = physics.read_text().splitlines(keepends=True)
+        for bad in (lines[:-1], lines + lines[1:2], lines[:2] + lines[1:3],
+                    [lines[0].replace("frame", "wrong"), *lines[1:]]):
+            with self.subTest(physical_rows=bad):
+                physics.write_text("".join(bad))
+                self.assertIn("installed special-stage", self.validate().stderr)
+
+    @staticmethod
+    def special_start(visit: int, row: int, *, held: bool = False) -> str:
+        def event(frame: int, phase: int, operation: str, sequence: int = 0) -> str:
+            return json.dumps({
+                "event": "load_phase_timing", "raw_frame": frame, "sequence": sequence,
+                "load_ordinal": visit, "phase_ordinal": phase,
+                "phase": "special_stage_setup" if phase == 1 else "special_stage_entry_tail",
+                "submission_fingerprint": FINGERPRINT, "operation": operation,
+            }, separators=(",", ":")) + "\n"
+
+        if held:
+            return (event(row, 1, "hold") + event(row + 1, 1, "resume")
+                    + event(row + 2, 2, "vint_0") + event(row + 2, 2, "resume", 1))
+        return event(row, 1, "resume") + event(row + 1, 2, "resume")
 
     def test_rejects_per_segment_fields_in_interstitial_timing(self) -> None:
         self.write_fixture("s3k", "complete_run")

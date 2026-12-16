@@ -11,6 +11,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
             tests.Add(new TestMain.TestCase("S3K partial object pass ignores a complete prior row", CompletePriorRow));
             tests.Add(new TestMain.TestCase("S3K partial object pass requires the lag and held frame counters", WrongCounters));
             tests.Add(new TestMain.TestCase("S3K LevelLoop module hold observes the pre-step interrupt", ModuleHoldBeforeStep));
+            tests.Add(new TestMain.TestCase("S3K LevelLoop module hold requires an active sprite scan at its return", ModuleHoldAtSpriteReturn));
             tests.Add(new TestMain.TestCase("S3K LevelLoop module hold ignores a finished step", ModuleHoldAfterStep));
         }
 
@@ -54,7 +55,24 @@ namespace OpenGGF.BizHawk.Headless.Tests
             AssertEx.Equal<string>(null, ObserveModuleHold(true, 0x4EA5E));
         }
 
-        private static string ObserveModuleHold(bool stepAlreadyRan, uint pc)
+        private static void ModuleHoldAtSpriteReturn()
+        {
+            foreach (uint pc in new uint[] { 0x18B3E, 0x1AB0C, 0x1AB04 })
+            {
+                string result = ObserveModuleHold(false, pc, true);
+                AssertEx.Equal(true, result != null);
+                var observation = JObject.Parse(result);
+                AssertEx.Equal("s3k_level_loop_module_hold", (string)observation["event"]);
+                AssertEx.Equal(2, (int)observation["raw_frame"]);
+                AssertEx.Equal(pc, (uint)observation["vint_return_pc"]);
+                AssertEx.Equal<string>(null, ObserveModuleHold(false, pc));
+                AssertEx.Equal<string>(null, ObserveModuleHold(true, pc, true));
+            }
+            AssertEx.Equal<string>(null, ObserveModuleHold(false, 0x1AB0E, true));
+            AssertEx.Equal<string>(null, ObserveModuleHold(false, 0x18B40, true));
+        }
+
+        private static string ObserveModuleHold(bool stepAlreadyRan, uint pc, bool spriteScan = false)
         {
             using (var host = new FakeS1Host(null))
             using (var observer = new S3kPartialObjectPassObserver(host, host))
@@ -63,7 +81,12 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 host.SetU32(0xF002, pc);
                 observer.BeginSegment();
                 host.FireExecuteCallback(0x6520);
-                if (stepAlreadyRan) host.FireExecuteCallback(0x6576);
+                if (spriteScan) host.FireExecuteCallback(0x653A);
+                if (stepAlreadyRan)
+                {
+                    if (spriteScan) host.FireExecuteCallback(0x6540);
+                    host.FireExecuteCallback(0x6576);
+                }
                 host.Advance();
                 host.SetU16(S3KRam.LevelFrameCounter, 2);
                 host.SetU16(S3KRam.VblankWord, 39);
@@ -72,6 +95,7 @@ namespace OpenGGF.BizHawk.Headless.Tests
                 host.FireExecuteCallback(0x584);
                 if (!stepAlreadyRan)
                 {
+                    if (spriteScan) host.FireExecuteCallback(0x6540);
                     host.FireExecuteCallback(0x6576);
                     host.FireExecuteCallback(0x657C);
                 }

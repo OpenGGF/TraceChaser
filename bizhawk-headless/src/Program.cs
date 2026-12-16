@@ -149,23 +149,17 @@ namespace BizHawk.Headless.Gpgx
         public bool ExactKosV2 { get; private set; }
 
         /// <summary>
-        /// Trace-mode payload compression, ON by default: physics.csv and
-        /// aux_state.jsonl are gzipped inside the publication once they
-        /// reach --compress-threshold (default 1 MiB, inherited from
-        /// traces/compress-traces.ps1).
+        /// Trace-mode payload compression is on by default. Physics, auxiliary
+        /// state, segment timing and interstitial timing use --compress-threshold
+        /// (default 1 MiB). Set it to zero to include even empty queues.
         ///
         /// The default is on because the risk being managed is a commit, not
         /// disk usage: a full S3K complete-run aux stream measures ~254 MB
         /// raw against ~12 MB gzipped, so an uncompressed one is past
         /// GitHub's 100 MB per-file hard limit — unpushable, not merely
         /// large — and the failure mode of an opt-in flag is precisely that
-        /// a human installing a fixture forgets it. Pairing the default with
-        /// the 1 MiB threshold makes the harness and the repo's own commit
-        /// policy agree by construction: the policy
-        /// (.githooks/validate-policy.sh) rejects exactly the same two name
-        /// patterns at exactly the same size, so a default capture can never
-        /// produce a file that policy would refuse, while small captures
-        /// keep their plain names.
+        /// a human installing a fixture forgets it. The default keeps small
+        /// captures readable while protecting large physics and aux payloads.
         ///
         /// --no-compress opts out, for consumers that read a capture by its
         /// uncompressed name and never commit it: the ROM-backed

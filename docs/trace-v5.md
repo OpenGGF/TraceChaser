@@ -72,9 +72,17 @@ bootstrap is excluded.
 S3K uses a separate run-root `special_stage_initialization_timing.jsonl.gz`
 for special-stage setup. It uses the same `load_phase_timing` fields and
 absolute physical input rows. Visit ordinals start at one independently of
-Level loads. Each visit has `special_stage_setup` followed by
-`special_stage_entry_tail`. See the [native recorder](capture-s3k.md) for
-the request and service boundaries.
+Level loads. If present, the companion must cover every special-stage
+visit in manifest order. The run must name a movie in `source_bk2`.
+The validator checks each installed special-stage member against that
+movie name, the visit's movie offset and its consecutive
+physics rows. Each `special_stage_setup` holds for zero or more
+consecutive rows and resumes on the request row. On the next row,
+`special_stage_entry_tail` resumes after at most one `vint_0` event.
+Both phases must fall inside the visit and keep a stable fingerprint
+within each phase. The validator accepts either plain or compressed
+output and rejects a second copy. See the [native recorder](capture-s3k.md)
+for the request and service boundaries.
 
 Sonic CD stage traces may carry `vint_service_timing.jsonl`: one
 `{"event":"vint_not_serviced","raw_frame":N}` per trace row whose VBlank
@@ -124,9 +132,12 @@ An S3K level member in the `complete_run` profile may contain a
 `s3k_level_loop_module_hold` event in its hardware timing stream.
 It contains `event`, the held physical `raw_frame`, and the
 `vint_return_pc` shared with the native partial-pass observer.
-The audited returns are `$1AB04` in the object scan, `$4EA5E` during
-block lookup in `sub_4EA4A` and `$5502C` in the screen-event palette
-scan. The two contiguous rows hold
+The object scan can resume at the entry to `Obj_DashDust` (`$18B3E`),
+the slot advance (`$1AB04`) or its return instruction (`$1AB0C`).
+All three require the live `Process_Sprites`
+call. Other audited returns are `$4EA5E` during block lookup in
+`sub_4EA4A` and `$5502C` in the screen-event palette scan.
+The two contiguous rows hold
 the gameplay clock and advance VInt and lag once. The preceding
 row starts the represented ordinary level iteration. An event comes
 before any readiness edges on its row and does not name a job.

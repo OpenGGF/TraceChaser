@@ -64,9 +64,11 @@ that is supposed to prove them.
 
 ## 4. Compression
 
-Native publication compresses `physics.csv` and `aux_state.jsonl` by default
-once they reach the configured threshold. Metadata, hardware timing, and run
-manifests remain plain. Gzip must be deterministic (timestamp zero), and the
+Native publication compresses physics, auxiliary state, segment hardware
+timing and interstitial hardware timing at the configured threshold. Use
+`--compress-threshold 0` for a compressed fixture set, including empty
+streams. Initialization timing uses gzip even below the threshold. Metadata
+and run manifests remain plain. Gzip must be deterministic (timestamp zero), and the
 inventory must preserve both stored and logical identity. Prefer native
 all-or-nothing compression. `traces/compress-traces.ps1` exists for reviewed
 legacy fixture maintenance; run it only against a disposable external copy and

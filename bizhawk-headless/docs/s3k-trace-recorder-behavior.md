@@ -127,8 +127,12 @@ recognizes final retirement only when the prior modules-left byte is exactly
 removal/shift. The shifted active source/destination, every trailing entry,
 physical/logical cardinality, and mode/reset fence must all agree. The ROM may
 also append a new tail in that same interval, including leaving the shifted
-head's busy bit set; that is accepted only when the full shifted prefix and
-unchanged cardinality prove the retirement-plus-append transition. Per-module
+head's busy bit set. With waiting entries, the full shifted prefix and
+unchanged cardinality must prove the retirement and append. For a single
+entry, the active source or destination must change from the previous
+sample and the new module count must match the replacement archive header.
+The comparison uses the last physical address because a multi-module
+archive advances within the same submission before its last module. Per-module
 busy-bit falls, stale final-active state, multi-head loss, malformed shifts,
 and reset crossings cannot manufacture completion. If the first two entries
 are identical, the active source and destination can match both entries.
@@ -149,9 +153,9 @@ mirror at the transition prevents that delayed physical clear from being
 mistaken for a queue retirement. The fence emits no event and leaves the
 run-wide ordinal ledger monotonic. Outside the Level-loading exception below,
 a queue first visible on the transition is ledgered only after the old mirror
-is cleared, so its ordinal is consumed, but the reset fence remains pending:
-its subsequent physical disappearance is suppressed as an ambiguous delayed
-clear rather than emitted as completion. Level's `$0C->$8C` loading entry and
+is cleared, so its ordinal is consumed. A further replacement of the only
+entry consumes its own ordinal and leaves the fence pending. The subsequent
+physical clear emits no completion. Level's `$0C->$8C` loading entry and
 `$8C->$0C` loading-bit exit are stronger ROM-owned cases. The bulk clear
 precedes the first observable loading sample;
 queues first visible at those two boundaries contain post-clear submissions,

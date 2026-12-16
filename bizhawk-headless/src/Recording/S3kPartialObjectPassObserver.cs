@@ -77,7 +77,7 @@ namespace OpenGGF.BizHawk.Headless
                         returnPc = interruptedAt == frame ? 0 : pc;
                         interruptedAt = frame;
                     }
-                    if (beforeModuleStep && IsAuditedModuleCut(pc))
+                    if (beforeModuleStep && IsAuditedModuleCut(pc, insideObjectPass))
                     {
                         moduleReturnPc = moduleInterruptAt == frame ? 0 : pc;
                         moduleInterruptAt = frame;
@@ -96,12 +96,17 @@ namespace OpenGGF.BizHawk.Headless
             previousRow = -1;
         }
 
-        // Reviewed returns inside the pending LevelLoop body. The slot
-        // step, palette search and block mapping read all return before
-        // the module call (sonic3k.asm:36024-36034,112726-112748,102784-102796).
-        private static bool IsAuditedModuleCut(uint pc)
+        private static bool IsAuditedModuleCut(uint pc, bool insideObjectPass)
         {
-            return pc == 0x1AB04 || pc == 0x5502C || pc == 0x4EA5E;
+            // sub_1AAFC can resume inside its dispatched Obj_DashDust,
+            // at the next slot or on the final RTS (sonic3k.asm:33994-33998,
+            // 36024-36035). Require LevelLoop's active Process_Sprites
+            // call before the module step (sonic3k.asm:7926-7940).
+            if (pc == 0x18B3E || pc == 0x1AB04 || pc == 0x1AB0C) return insideObjectPass;
+
+            // Screen-event palette search and block mapping read
+            // (sonic3k.asm:112726-112748,102784-102796).
+            return pc == 0x5502C || pc == 0x4EA5E;
         }
 
         internal string ObserveLevelRow(int row, out string moduleHold)

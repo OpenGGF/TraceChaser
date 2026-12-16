@@ -2,27 +2,37 @@
 
 ## Unreleased
 
+- Publish segment and interstitial hardware timing through the same
+  verified gzip writer as physics and auxiliary state. Use
+  `--compress-threshold 0` to include even empty timing streams.
 - Reject out-of-order Sonic 2 graphics discards in both segment rows
   and the gaps between stages. A queue clear retires the oldest pending
   transfer first.
 - Run the native trace checks against the configured fixture root and
   archived credits evidence. Check the Sonic 2 input poll on its movie
   row and the S3K bonus and special stages in the multibonus recording.
-- Record and validate a zero-routine interrupt during block mapping when
-  the same ordinary level loop still has to service its module queue.
+- Record and validate a zero-routine interrupt during block mapping,
+  at dash dust dispatch or at the return from the active object scan
+  when the same level loop still has to service its module queue.
 - Validate compressed interstitial timing with the same ordering and
   identity checks as plain files. Reject a run that supplies both forms.
 
 - Keep adjacent identical S3K Kosinski module submissions in their original
   order while the head is busy. An unchanged queue previously produced a
-  spurious completion and shifted later ordinals.
+  spurious completion and shifted later ordinals. When the last entry
+  finishes and a different archive takes its place between observations,
+  give the replacement its own ordinal and fingerprint. Replacing the
+  only entry again during a mode change keeps the pending clear in
+  effect, so the final discard cannot appear as a completion.
 
 - Capture stock Sonic 2 REV01 initialization through the first object pass
   and sprite assembly. The recorder checks both player slots and preserves
   the order of map palette, background, sprite and animated-art work.
 - Record S3K special-stage setup and first-wait timing in a separate V5
   companion. The recorder checks the submitted routine, observed services
-  and return before completing a visit.
+  and return before completing a visit. The validator checks each visit
+  against the manifest, the installed recording and its physics rows.
+  It rejects duplicate plain and compressed streams.
 
 - Admit an S3K initial-object V-int, wet or dry, inside a tail-jumped
   `Sprite_OnScreen_Test` or `Draw_Sprite`, which read neither clock nor RNG. A JSR caller or
